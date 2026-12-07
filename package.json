@@ -1,16 +1,16 @@
 {
   "name": "w-hc2png",
-  "version": "1.1.67",
+  "version": "1.1.68",
   "main": "dist/w-hc2png.umd.js",
   "dependencies": {
     "@hapi/hapi": "^21.4.14",
     "highcharts": "^11.4.8",
     "json5": "^2.2.3",
-    "w-html2png": "^1.0.115",
-    "wsemi": "^1.9.104"
+    "w-html2png": "^1.0.116",
+    "wsemi": "^1.9.106"
   },
   "devDependencies": {
-    "w-package-tools": "^1.1.35"
+    "w-package-tools": "^1.1.36"
   },
   "scripts": {
     "test": "mocha --parallel \"test/*.test.mjs\" --timeout 180000",
