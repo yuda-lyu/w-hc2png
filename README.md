@@ -8,8 +8,24 @@ A package for Highcharts to png by chromium.
 [![npm download](https://img.shields.io/npm/dm/w-hc2png.svg)](https://npmjs.org/package/w-hc2png) 
 [![jsdelivr download](https://img.shields.io/jsdelivr/npm/hm/w-hc2png.svg)](https://www.jsdelivr.com/package/npm/w-hc2png)
 
-## Documentation
-To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-hc2png/WHc2png.html).
+## 定位
+把Highcharts圖表設定繪成png圖片之工具,含轉圖服務
+
+## 何時用 / 不適用
+- 適用:Node 端(報告、排程批次)把 Highcharts 設定物件或程式碼字串繪成 png(回傳 base64),固定以 `Highcharts.chart` 繪製,並已載入 more、stock、annotations、heatmap、boost 模組
+- 適用:以 HTTP 服務提供轉圖(`WHc2pngServer`,以 POST 送設定、回傳 base64)
+- 不適用:任意 HTML 轉圖請用 w-html2png
+- 不適用:Vue 2 網頁上之互動圖表元件請用 w-highcharts-vue;組裝 Highcharts 設定之輔助函式請用 w-highcharts
+
+## API 一覽
+<!-- wpt:api:start -->
+
+| 名稱 | 參數 | 說明 |
+| --- | --- | --- |
+| WHc2png | [width], [height], [scale], [opt], [whOpt], [whOpt.mode], [whOpt.executablePath], [whOpt.stylesHead], [whOpt.scriptsHead], [whOpt.execJsHead], [whOpt.execJsPost], [whOpt.retry], [whOpt.timeout], [whOpt.onTrace], [whOpt.writeError], [whOpt.fdHtml], [whOpt.fdErr] | 開啟瀏覽器依照Highcharts設定檔(含數據)繪圖並儲存成png |
+| WHc2pngServer | [opt], [opt.port], [opt.apiName], [opt.host], [opt.cors], [opt.whOpt] | 提供Highcharts設定檔(含數據)轉png圖服務 |
+
+<!-- wpt:api:end -->
 
 ## Installation
 
@@ -230,6 +246,30 @@ plus ignoredWhOpt: [...] when the request whOpt contains keys that are not accep
 - `cors` defaults to `true`, so any web page opened by a user on the same machine/network can call the API from the browser. Set `cors: false` (or a Hapi cors object with specific origins) when cross-origin calls are not needed.
 - From the request, `whOpt` only accepts `mode`, `scriptsHead`, `stylesHead`, `execJsHead`, `execJsPost`. Settings that involve paths, processes or file writes (such as `executablePath`, `modeHeadless`, `retry`, `timeout`, `writeError`, `fdHtml`, `fdErr`) are ignored and listed in the response field `ignoredWhOpt`; provide them on the server side via `WHc2pngServer({ whOpt })`. `timeout` is ignored from the request because an attempt that times out may close (or force-kill) the resident browser shared by all requests, failing the concurrent ones; the server-side `whOpt.timeout` cannot be lengthened or shortened by a request.
 
+## 用法
+前置條件:未給 `whOpt.executablePath` 時,首次出圖經 w-html2png 取得免安裝 Chrome(下載約 200MB,只支援 Windows);可先呼叫 w-html2png 之 `ensureBins()` 取得.
+
+```js
+import fs from 'fs'
+import WHc2png from 'w-hc2png'
+
+async function test() {
+
+    let opt = {
+        title: { text: 'demo' },
+        series: [{ data: [1, 3, 2, 4] }],
+    }
+    let b64 = await WHc2png(500, 400, 2, opt)
+
+    fs.writeFileSync('./chart.png', b64, { encoding: 'base64' })
+
+}
+test()
+    .catch((err) => {
+        console.log(err)
+    })
+```
+
 ## Breaking changes
 
 The public API of `w-hc2png` (`WHc2png`, `WHc2pngServer`) is unchanged. This version upgrades its dependencies to `w-html2png` ^1.0.57 and `wsemi` ^1.9.33, and backward compatibility with the old `w-html2png` is not kept. The changes below come from `w-html2png` 1.0.57 (details in its README):
@@ -237,3 +277,6 @@ The public API of `w-hc2png` (`WHc2png`, `WHc2pngServer`) is unchanged. This ver
 - **Environment variables**: `W_HTML2PNG_CHROME_DIR` and `W_HTML2PNG_SKIP_DOWNLOAD` are removed; use `W_BIN_CACHE`, `W_BIN_MIRROR` and `W_BIN_OFFLINE` instead. Nothing is downloaded at install time; call `WHtml2png.ensureBins()` beforehand to fetch Chrome before deployment.
 - **Failure message**: when the bundled Chrome cannot be obtained, drawing rejects with a string of the form `[error code] description` (for example `[E_OFFLINE_MISSING] ...`).
 - **Removed deep import**: `w-html2png/src/autoDownloadFiles.mjs` (which returned `{ fpExe }`) no longer exists. Code that needs the path of the bundled `chrome.exe` should use only the public entry: `import WHtml2png from 'w-html2png'`, then `let bins = await WHtml2png.ensureBins()` and take the single `portable/App/Chrome-bin/<version>/chrome.exe` key of `bins.bundles.chrome.files`. This package's own tests do so through `test/tools/chromeExe.mjs`, and `test/unit-publicEntry.test.mjs` asserts that no file in this package deep-imports `w-html2png`.
+
+## Documentation
+To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-hc2png/WHc2png.html).
