@@ -104,11 +104,12 @@ describe(`unit-dist`, function() {
     })
 
     //R2: gDistRollup以runin:'nodejs'建置, 未列external之Node內建模組(如path)可解析, 無could-not-be-resolved
-    //(src現僅用已列external之fs、module, 故另於副本之entry頂端加入path之import以使runin可被觀察)
+    //(src所用之Node內建模組現僅fs、module且皆已列external, 故另於副本之entry頂端加入path之import, 並以頂層副作用(寫入globalThis之屬性)使用之, 使path之使用保留於產物, 不只依賴rollup對外部模組import之保留;
+    //不得改以具名匯出使用之: entry已有export default, 再加具名匯出即成混用, w-package-tools之建置檢查(WPT_MIXED_EXPORTS)會使建置失敗)
     it(`should resolve unlisted Node builtins when building as nodejs `, async function() {
         let fd = makeBuildCopy(path.join(fdCase, 'build-runin'))
         let fpEntry = path.join(fd, 'src', 'WHc2png.mjs')
-        fs.writeFileSync(fpEntry, `import nodePath from 'path'\nexport let probePathSep = nodePath.sep\n${fs.readFileSync(fpEntry, 'utf8')}`)
+        fs.writeFileSync(fpEntry, `import nodePath from 'path'\nglobalThis.probePathSep = nodePath.sep\n${fs.readFileSync(fpEntry, 'utf8')}`)
         let r = await runToolg(fd, 'gDistRollup')
         assert.strict.equal(r.code, 0, r.out.slice(-800))
         assert.ok(/require\("path"\)/.test(fs.readFileSync(path.join(fd, 'dist', 'w-hc2png.umd.js'), 'utf8').slice(0, 2000)), 'path is not required by the product')

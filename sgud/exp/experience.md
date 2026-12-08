@@ -79,6 +79,12 @@
 - **子行程並行取得案**(`childAcquire.mjs` × 3):快取已備妥時只能證明無下載與完整檔案組;清空快取後單跑該檔實測 3 個行程中 1 個下載 8 次、2 個 `lock-wait` 且 `hit:true`。`runNode` 原未設 `windowsHide`,新案起子行程前補上。
 - **清空快取之取證**:全套 `W_HC2PNG_CHROME_TRACE=./tmp/<檔> npm test`(`quiet-run --lock`)後,事件逐 pid 統計(download、lock-wait start/end/hit、publish placed、cache hit、settle)比只看 `judgeTrace` 摘要更能對上「幾個行程各做什麼」;腳本一次性放 `./tmp/`。
 
+## 建置副本之入口改寫與混用匯出(2026-12-09,主控排程第 1026 項;帳本 R2)
+
+- **事故形狀**:`unit-dist` 之探針案在副本入口頂端插入 `export let probePathSep = nodePath.sep`,入口本有 `export default`,w-package-tools 1.1.40 之建置檢查(`WPT_MIXED_EXPORTS`)使建置以非 0 結束。產品碼無誤,只是測試之改寫法改變了入口之匯出形態。改為 `globalThis.probePathSep = nodePath.sep`:不增匯出,賦值與 `nodePath.sep` 皆留在產物。
+- **探針案之鑑別力在警告斷言,不在 `require("path")`**:rollup 對外部模組之 import 預設保留(視為有模組副作用),只有裸 import、不使用它,產物仍有 `require("path")`;把探針改成無副作用之區域變數,案例仍綠。拿掉或設錯 `runin` 時使案例轉紅的是「could not be resolved」警告。
+- **搜「寫入原始碼字串之 `export`」不能用 `\bexport\b`**:原始碼內之 `\nexport` 是字面之 `n` 緊接 `export`,兩者皆為字元,邊界不成立而漏掉。用 `(\\n|[^A-Za-z0-9_$])export`,並先確認掃描器抓得到一個已知正例。
+
 ## 驗證手法
 
 - **頁面實際載入哪一版 Highcharts**:以字串 opt `let opt = { title: { text: 'Highcharts.version=' + Highcharts.version }, series: [{ data: [1,3,2,4] }] }` 出圖,版本直接畫在標題。

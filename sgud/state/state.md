@@ -1,10 +1,11 @@
 # 狀態(現況)
 
-本檔只記現況,不寫過程(過程見 `sgud/exp/experience.md`);規則見 `sgud/rule/rulebook.md`。最近更新:2026-11-25(主控排程第 633 項:測試端移除 seed 步驟,取得只經公開入口,預算改呼叫 `fsEnsureBinsBudget`〔並行取兩倍〕,帳本 R19;承第 632 項之集中取得與事件驗收)。
+本檔只記現況,不寫過程(過程見 `sgud/exp/experience.md`);規則見 `sgud/rule/rulebook.md`。最近更新:2026-12-09(主控排程第 1026 項:`unit-dist` 之探針案不再於建置副本入口加具名匯出,帳本 R2)。
 
 ## 最近一次驗證
 
-- 日期:2026-11-25,Windows。相依:`w-html2png` 1.0.95(`package.json` 為 `^1.0.95`;其 `dist` 以 wsemi 1.9.76 建置,公開入口帶跨程序鎖)、`wsemi` 1.9.76(`package.json` 為 `^1.9.76`,node_modules 內單一提升之副本)、`w-package-tools` ^1.1.30(`package.json` 之 `version` 1.1.46 未動)。
+- 日期:2026-12-09,Windows,只改 `test/unit-dist.test.mjs`。相依:`w-package-tools` 1.1.40、`w-html2png` 1.0.119。跑 `unit-dist` 9 passing;`unit-publicEntry`、`unit-chromeAcquire`、`unit-buildScript` 共 43 passing;eslint(改動檔)0 問題。**全套未跑**(由主控於凍結碼跑)。
+- 全套之上次實跑:2026-11-25,Windows。相依:`w-html2png` 1.0.95(`package.json` 為 `^1.0.95`;其 `dist` 以 wsemi 1.9.76 建置,公開入口帶跨程序鎖)、`wsemi` 1.9.76(`package.json` 為 `^1.9.76`,node_modules 內單一提升之副本)、`w-package-tools` ^1.1.30(`package.json` 之 `version` 1.1.46 未動)。
 - 全套 `npm test`(`mocha --parallel "test/*.test.mjs" --timeout 180000`):**79 passing**、0 failing、0 pending(清空 `node_modules/w-html2png/bin-cache` 後約 54 秒、快取命中約 28 秒;`unit-chromeAcquire` 35 案,其餘 44);第 632 項後基準 73 passing。發布包解開之目錄(`npm pack`、於該目錄自行安裝相依、`NODE_OPTIONS` 解析守門)同樣 79 passing,該目錄自己之快取亦只下載一次。
 - 清空快取後平行全套之事件驗收(`test/tools/chromeTrace.mjs`,第 633 項):1 個行程下載 8 檔(`download` 8 次,各分割 1 次)、`publish` placed 1 次、8 個行程 `lock-wait` 皆 `start`/`end hit:true`、`lock-skip` 0、`settle` 失敗 0,判讀離開碼 0;單檔清空快取後 `unit-inject`(隱式取得)、`unit-hcResolve`(明給)、`unit-chromeAcquire`(3 個並行子行程)各只下載一次(各 `download` 8 次、1 行程)。
 - 新測試之變異 25 項全數被擊殺(含對 w-html2png 1.0.94 之 `dist` 判鎖,帳本 R19);eslint(`test`、`src`、`toolg`)0 問題;private-guard CLEAN。
@@ -31,6 +32,7 @@
 - R11(繪圖失敗不得以空白圖 resolve):仍刻意不套於 API。w-html2png 1.0.57 README 載有 `opt.rejectOnPageError`,可評估啟用;**待主控裁示**,本輪未做、未實測。
 - 測試現仍明給 `whOpt.executablePath`(順帶涵蓋傳遞);w-html2png 1.0.57 後預設 Chrome 與 cwd 無關,可選擇改為不明給以直接涵蓋「預設 Chrome + 他處 cwd」,屬可選強化,未做。
 - `src` 引用 `lodash-es` 而未宣告(生態系慣例),嚴格版面(pnpm `hoist=false`)下 src 用法可能失敗;dist 不受影響(見帳本〈已知限制〉)。
+- 測試之兩項已知限制(低,未改;見帳本〈已知限制〉):R2 探針案在「拿掉 `runin` 且 `path` 列入 `external`」時看不出;`test/tools/child.mjs` 之 `runNode` 於 `exit` 即回傳輸出。
 - 新裝 `node_modules` 後首次出圖須下載 Chrome(約 31 秒,快取於 `node_modules/w-html2png/bin-cache/`)。
 - `toolg/gDocsExams.mjs` 存在但 `script.txt` 未列其發布列(`script.txt` 由使用者維護,agent 不改);是否列入待使用者決定。
 

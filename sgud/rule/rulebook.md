@@ -22,7 +22,8 @@
 
 - 站點:`toolg/gDistRollup.mjs`(`runin: 'nodejs'`)。
 - 理由:未給時 w-package-tools 預設 browser(node-resolve `preferBuiltins:false`),Node 內建模組全列「could not be resolved」,且同名 npm 套件可遮蔽內建模組(審計 F4)。
-- 測試:`test/unit-dist.test.mjs`(建置輸出「could not be resolved」0 筆、無 `invalid runin`)。
+- 測試:`test/unit-dist.test.mjs`(建置輸出「could not be resolved」0 筆、無 `invalid runin`)。現行 src 用到之 Node 內建模組皆已列 external,故另有一案於副本之入口加入 `path` 之 import 作探針;同檔之建置類案中,只有此案能抓「拿掉 `runin`」(2026-12-09 變異實證)。
+- 改寫建置副本之入口時,插入之內容不得新增具名匯出:入口已有 `export default`,混用即被 w-package-tools 之建置檢查(`WPT_MIXED_EXPORTS`,1.1.40 實測)擋下而建置失敗。要使插入之使用保留於產物,用頂層副作用(寫 `globalThis` 之屬性)。盤點:Grep `writeFileSync\([^\n]*(fpEntry|'src')` 於 `test/`(現有 2 處:`unit-dist` 之探針案;`unit-buildScript` 寫入語法錯之入口、只有 `export default`、預期建置失敗)。
 
 ### R3 建置與清空失敗以非 0 結束
 
@@ -193,6 +194,8 @@
 - w-html2png 1.0.57 README 載明內容逐字填入(含 `$&`、`$'`、`$$`);R8 之 `$` 跳脫(`$`)對頁面行為等價,未動。
 - w-html2png 之 `dist` 內嵌打包 wsemi 之 `fsEnsureBins`,本套件升 wsemi 不影響其內部取得;平行測試之「只下載一次」由公開入口所執行之取得函式之鎖提供(w-html2png ≥ 1.0.95,以 wsemi 1.9.76 建置;1.0.94 無鎖,曾以測試端 seed 補足,2026-11-25 第 633 項已移除,R19 規則 4),`unit-chromeAcquire` 守門其 `main` 含 `lock-wait`。
 - src 引用 `lodash-es` 而未宣告(由 wsemi 提供之生態系慣例),pnpm `hoist=false` 等嚴格版面下 src 用法可能失敗;dist 不受影響。
+- R2 之探針案有盲點:建置腳本若同時拿掉 `runin` 並把 `path` 列入 `external`,建置類案全綠(2026-12-09 變異實證)。R1 之外部模組集合案看不出多列之 `path`,因現行 src 不引用它。
+- `test/tools/child.mjs` 之 `runNode` 於子行程 `exit` 事件即回傳已收之輸出,不等 `close`;依 Node 之事件順序,理論上可能漏收尾段而使「輸出不含某字樣」之斷言漏判。2026-12-09 實測 200 次(1 KB～1 MB,stdout/stderr)0 次漏收,未改。
 
 ## 4. 破壞性變更紀錄
 
