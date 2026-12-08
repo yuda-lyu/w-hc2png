@@ -1,17 +1,17 @@
 {
   "name": "w-hc2png",
-  "version": "1.1.69",
+  "version": "1.1.70",
   "description": "把Highcharts圖表設定繪成png圖片之工具,含轉圖服務",
   "main": "dist/w-hc2png.umd.js",
   "dependencies": {
     "@hapi/hapi": "^21.4.14",
     "highcharts": "^11.4.8",
     "json5": "^2.2.3",
-    "w-html2png": "^1.0.117",
-    "wsemi": "^1.9.107"
+    "w-html2png": "^1.0.118",
+    "wsemi": "^1.9.108"
   },
   "devDependencies": {
-    "w-package-tools": "^1.1.37"
+    "w-package-tools": "^1.1.39"
   },
   "scripts": {
     "test": "mocha --parallel \"test/*.test.mjs\" --timeout 180000",
