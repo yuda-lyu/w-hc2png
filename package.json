@@ -1,6 +1,6 @@
 {
   "name": "w-hc2png",
-  "version": "1.1.75",
+  "version": "1.1.76",
   "description": "把Highcharts圖表設定繪成png圖片之工具,含轉圖服務",
   "main": "dist/w-hc2png.umd.js",
   "dependencies": {

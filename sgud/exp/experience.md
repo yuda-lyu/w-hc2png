@@ -85,6 +85,19 @@
 - **探針案之鑑別力在警告斷言,不在 `require("path")`**:rollup 對外部模組之 import 預設保留(視為有模組副作用),只有裸 import、不使用它,產物仍有 `require("path")`;把探針改成無副作用之區域變數,案例仍綠。拿掉或設錯 `runin` 時使案例轉紅的是「could not be resolved」警告。
 - **搜「寫入原始碼字串之 `export`」不能用 `\bexport\b`**:原始碼內之 `\nexport` 是字面之 `n` 緊接 `export`,兩者皆為字元,邊界不成立而漏掉。用 `(\\n|[^A-Za-z0-9_$])export`,並先確認掃描器抓得到一個已知正例。
 
+## 輸入參數之檢測(2026-12-11,主控排程第 1056 項;帳本 R20–R26,`rulebook_input.md`)
+
+- **尺寸上限之量法**:`test/tools/measureSize.mjs` 以 tasklist 每 300 ms 取「新起之 chrome 行程」工作集加總之峰值(共用頁重複計入而偏高),每項以 `whOpt.timeout` 120000、`retry` 1 封頂,4 GB 即中止、總時限 280 秒;alive 與 single 之峰值相近(同一張圖之記憶體主要在截圖)。要量現行上限以外之尺寸,須給放寬常數之 src 副本(工具第 4 引數),否則超過上限者已被改為預設、量到的是預設圖。
+- **修前紅之鏡像根須含 `package.json`**:只放 `src/` 與測試時,`createRequire` 與套件自我參照解析失敗,首次修前紅多出 1 項「鏡像所致」之紅;補 `package.json` 後該檔 8/8 綠。
+- **`getOptReader` 把 `Object.create(proto)` 之 opt 視為非一般物件**(原型非 `Object.prototype`/`null`),讀嚴格鍵即同步拋 `invalid opt: must be a readable object`;原本「繼承之 whOpt 不被讀取」之測試因此要分成兩案:自訂原型 → 同步拋錯;`Object.prototype` 上之鍵(以不可列舉之 `defineProperty` 加、`finally` 內同步刪除)→ 不被讀取而正常出圖。
+- **像素總量之 `>` 與 `>=`、`PIXELS_MAX + 1` 須以「超過上限不足 1」之案區分**:8000 × 8000 × 1 只能分 `>`/`>=`;以 `8000 × 8000.0000625`(乘積落在 64000000 與 64000001 之間,測試內另斷言此前提)才分得出常數加一。
+- **只測「讀取失敗」看不出「每個 highcharts 檔皆有注入」**:讀取之 `map` 改成只讀第一檔之變異仍綠;補 arearange 圖(須 `highcharts-more.js`)之非白像素斷言。
+- **寬鬆鍵之 `desc`/`defDesc` 只出現在 `opt.debug` 之警告**:不開 debug 時改這些字串之變異全存活;以 `getOptReader.resetWarned()` 加 `funLog` 收集,逐字斷言四鍵之警告。
+- **Hapi/Node 之起動錯誤含輸入值**(`Invalid path: /<apiName>`、`getaddrinfo ENOTFOUND <host>`、`Invalid server options {…}`),屬依賴之訊息,本輪未包裝(列待裁示)。
+- **預設值與下層同值時,「取預設」之變異(預設改 `undefined`)在一般之無效值案看不出**:w-html2png 之寬高倍數預設亦為 700/400/3,`toSize(v, undefined, max)` 使無效之鍵留為 `undefined`,下層補上同值,圖照樣是 700 寬;只在「取預設後之值參與像素總量」時才分得出(`undefined × scale` 得 NaN,總量檢查不觸發)。變異 M039/M042/M045 因此存活,補「無效之鍵取預設後總量超限」之案。
+- **變異檢測執行期間,工作樹之 `src/` 即為當下之變異體**(主控之變異工具就地改檔、結束後還原,原檔備於其輸出夾之 `orig/`):期間讀 `src/` 取行號或當證據會讀到變異(實例:`highcharts/${fp}` 讀成 `highcharts/${''}`);要讀改後之原檔改讀 `orig/` 或外審複本,且期間不改 `src/` 與所選之測試檔(工具以完整性檢查擋,改了即 exit 4)。
+- **外審模型之脈絡被自動壓縮後,可能忘記「不得用 shell」而改試 bash**:唯讀之 `bash: ask` 被自動拒絕,整個工作階段即結束(`errorType: 'denied'`),壓縮前之發現只留在壓縮摘要內;派唯讀審查時一開始就給 `continueLoopOnDeny: true`,並把讀檔範圍限縮到本輪改動之檔(不讀 `dist/`、`docs/`)。
+
 ## 驗證手法
 
 - **頁面實際載入哪一版 Highcharts**:以字串 opt `let opt = { title: { text: 'Highcharts.version=' + Highcharts.version }, series: [{ data: [1,3,2,4] }] }` 出圖,版本直接畫在標題。

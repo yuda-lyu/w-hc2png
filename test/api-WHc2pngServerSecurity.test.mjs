@@ -131,14 +131,14 @@ describe(`api-WHc2pngServerSecurity`, function() {
         }
     })
 
-    //R14: cors未給時維持允許跨來源; cors:false時不帶access-control-allow-origin(以無效width使其不需出圖即回應)
+    //R14: cors未給時維持允許跨來源; cors:false時不帶access-control-allow-origin(以無效opt使其不需出圖即回應; 第1056項起無效width改取預設而出圖, 故不再以無效width觸發)
     it(`should allow cross-origin by default and disallow when cors is false `, async function() {
         let port = 9024
         let origin = 'http://other.example'
         let s1 = await WHc2pngServer({ port })
         try {
-            let r = await post(port, { width: 'x', height: 1, scale: 1, opt }, { origin })
-            assert.ok(r.j.err, 'expect err for invalid width')
+            let r = await post(port, { width: 1, height: 1, scale: 1, opt: 123 }, { origin })
+            assert.ok(r.j.err, 'expect err for invalid opt')
             assert.ok(r.headers.get('access-control-allow-origin'), 'cors header missing by default')
         }
         finally {
@@ -146,8 +146,8 @@ describe(`api-WHc2pngServerSecurity`, function() {
         }
         let s2 = await WHc2pngServer({ port, cors: false })
         try {
-            let r = await post(port, { width: 'x', height: 1, scale: 1, opt }, { origin })
-            assert.ok(r.j.err, 'expect err for invalid width')
+            let r = await post(port, { width: 1, height: 1, scale: 1, opt: 123 }, { origin })
+            assert.ok(r.j.err, 'expect err for invalid opt')
             assert.strict.equal(r.headers.get('access-control-allow-origin'), null)
         }
         finally {

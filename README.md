@@ -23,7 +23,7 @@ A package for Highcharts to png by chromium.
 | 名稱 | 參數 | 說明 |
 | --- | --- | --- |
 | WHc2png | [width], [height], [scale], [opt], [whOpt], [whOpt.mode], [whOpt.executablePath], [whOpt.stylesHead], [whOpt.scriptsHead], [whOpt.execJsHead], [whOpt.execJsPost], [whOpt.retry], [whOpt.timeout], [whOpt.onTrace], [whOpt.writeError], [whOpt.fdHtml], [whOpt.fdErr] | 開啟瀏覽器依照Highcharts設定檔(含數據)繪圖並儲存成png |
-| WHc2pngServer | [opt], [opt.port], [opt.apiName], [opt.host], [opt.cors], [opt.whOpt] | 提供Highcharts設定檔(含數據)轉png圖服務 |
+| WHc2pngServer | [opt], [opt.port], [opt.apiName], [opt.host], [opt.cors], [opt.whOpt], [opt.debug], [opt.funLog] | 提供Highcharts設定檔(含數據)轉png圖服務 |
 
 <!-- wpt:api:end -->
 
@@ -271,6 +271,19 @@ test()
 ```
 
 ## Breaking changes
+
+### Input checks: size limits, server port and options
+
+The signatures of `WHc2png` and `WHc2pngServer` are unchanged; the handling of invalid input changes as follows:
+- **`width`, `height`, `scale` no longer reject.** A value that is not given (`undefined`, `null`) or is given but invalid now takes the default (700, 400, 3) instead of rejecting with `'width is not a number'` or `'width <= 0'` (likewise for `height` and `scale`). Invalid means: not a finite number or numeric string (for example `'Infinity'`, `'0x10'`, `'1e400'`, wrapper objects, arrays), not greater than 0, or above the upper limit.
+- **Upper limits.** `width` and `height` are at most 20000, `scale` is at most 10. If the output size `(width × scale) × (height × scale)` is then above 64,000,000 pixels (for example 8000 × 8000), all three take the defaults (output 2100 × 1200). With the bundled Chrome, a 64,000,000-pixel drawing peaked at about 1.3 to 1.9 GB of browser memory in our measurements.
+- **Highcharts read failure** rejects with the fixed string `'can not read highcharts'`. The original error message, which could contain local paths, is no longer appended.
+- **`whOpt.execJsHead` / `whOpt.execJsPost`**: a value that is neither a string nor an array (for example `null`, a number, an object or a boolean) is treated as not given. Previously it failed with a `TypeError`.
+- **`WHc2pngServer` `opt.port`** must be an integer from 1 to 65535 (number or numeric string). A given but invalid port, including `0`, now throws synchronously `Error('invalid opt.port: must be an integer from 1 to 65535')`. Previously such a port fell back to 8080, listened on a random port (`0` and negative numbers), was converted (`'0x10'` became port 16), or failed asynchronously at start. `undefined` and `null` still use 8080.
+- **`WHc2pngServer` `opt`** must be a plain object. A given non-plain value (string, array, number, class instance, object with a custom prototype) throws synchronously `Error('invalid opt: must be a readable object')`. Only own properties of `opt` are read.
+- **Server requests.** A request without `width`, `height` or `scale` (or with `null` or invalid values) is drawn with the defaults above instead of replying `{ err: 'width is not a number' }`. A `whOpt` string that is not valid JSON5 replies `{ err: 'invalid whOpt: must be a valid JSON5 text' }`. The `err` field holds the error message only, without an `Error: ` prefix. The server log prints the message only, without the stack, and replaces control characters in ignored request keys with `?`.
+
+### Dependency upgrade (`w-html2png` ^1.0.57, `wsemi` ^1.9.33)
 
 The public API of `w-hc2png` (`WHc2png`, `WHc2pngServer`) is unchanged. This version upgrades its dependencies to `w-html2png` ^1.0.57 and `wsemi` ^1.9.33, and backward compatibility with the old `w-html2png` is not kept. The changes below come from `w-html2png` 1.0.57 (details in its README):
 - **Bundled Chrome location**: when `whOpt.executablePath` is not given, the bundled portable Chrome (Windows only) is obtained by `WHtml2png.ensureBins()` on the first drawing call and cached in `<w-html2png package>/bin-cache/` (or the folder given by `W_BIN_CACHE`), independent of the current working directory. The old `<w-html2png package>/chrome/` folder is no longer used and can be deleted.

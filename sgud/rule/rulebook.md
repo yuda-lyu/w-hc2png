@@ -8,6 +8,13 @@
 - 類別:本套件在每一種使用方式下(`main` 之 dist、`src/*.mjs`、Server)皆能載入並完成一次最小繪圖;打包設定與實際相依一致;建置失敗以非 0 結束;不因打包或工作目錄而失真;Server 不讓請求端控制路徑、行程與寫檔。
 - 判準用語:**已套**(程式已符合,附 `file:line`)/**未套**(待修)/**刻意不套**(附理由)。
 
+### 分檔索引(2026-12-11 起;本檔逾 30KB,新規則依類型另立分檔,既有之 R1–R19 仍在本檔)
+
+| 檔 | 內容 | 條號 |
+|---|---|---|
+| `sgud/rule/rulebook.md`(本檔) | 打包、建置、解析、注入、Server 安全、測試執行與取得 Chrome;測試檔對照(§2)、站點(§2.1)、已知限制(§3)、破壞性變更紀錄(§4) | R1–R19 |
+| `sgud/rule/rulebook_input.md` | 輸入參數之檢測:WHc2png 尺寸之預設與上限(含上限實測表)、`execJs*` 取值、highcharts 讀取失敗訊息、Server 之 `opt`/`port`、請求尺寸、錯誤回應與 log;同類站點全集;變異之摘要與處置 | R20–R26、〈變異〉 |
+
 ## 1. 規則
 
 ### R1 打包策略與外部模組一致性(裁示 D-2,方案 S9)
@@ -80,7 +87,8 @@
 
 - 規則:請求端 `whOpt` 只採白名單鍵 `mode`、`scriptsHead`、`stylesHead`、`execJsHead`、`execJsPost`;其餘(含 `executablePath`、`modeHeadless`、`retry`、`timeout`〔R18〕、`writeError`、`fdHtml`、`fdErr`、`fdPng`、`fdProfile`、`funGetUrl`、`funPageWait`)一律忽略,於 log 與回應之 `ignoredWhOpt` 註明。涉及路徑、行程、寫檔之設定只能由伺服器端建構參數 `opt.whOpt` 提供;請求端白名單鍵覆蓋伺服器端同名鍵。
 - 站點:`src/WHc2pngServer.mjs`。
-- 測試:`test/api-WHc2pngServerSecurity.test.mjs`(請求端給 `executablePath` 不採用、給 `writeError`+`fdErr` 不寫檔、回應列出被忽略之鍵;伺服器端 `whOpt` 生效)。
+- 2026-12-11(第 1056 項,HC6):伺服器端 `opt.whOpt` 改以 `getOptReader` 之 `rd('whOpt', {}, iseobj)` 讀取,只讀 `opt` 之自有屬性(R23);被忽略之鍵於 log 前去控制字元(R26)。
+- 測試:`test/api-WHc2pngServerSecurity.test.mjs`(請求端給 `executablePath` 不採用、給 `writeError`+`fdErr` 不寫檔、回應列出被忽略之鍵;伺服器端 `whOpt` 生效);`test/api-WHc2pngServerOpt.test.mjs`(`Object.prototype` 上之 `whOpt` 不被讀取)。
 
 ### R13 Server `host` 預設 `'localhost'`(裁示 D-11②)
 
@@ -90,7 +98,8 @@
 ### R14 Server `cors` 可設定(裁示 D-11③)
 
 - 規則:`opt.cors` 未給時為 `true`(維持現行);給 `false`/物件時從之。
-- 測試:`test/api-WHc2pngServerSecurity.test.mjs`(未給時回應帶 `access-control-allow-origin`;`cors:false` 時不帶)。
+- 2026-12-11(第 1056 項,HC5):判定改為 `rd('cors', true, (v) => isbol(v) || iseobj(v))`,行為等價(`true`、`false`、非空物件照用,空物件與其餘取 `true`)。
+- 測試:`test/api-WHc2pngServerSecurity.test.mjs`(未給時回應帶 `access-control-allow-origin`;`cors:false` 時不帶;判 cors 之請求自第 1056 項起改以無效之 `opt` 觸發不需出圖之錯誤回應,因無效之 `width` 已改取預設而會出圖);`test/api-WHc2pngServerOpt.test.mjs`(空物件、`'x'` 取 `true`,非空物件照用)。
 
 ### R15 README 載明 Server 之安全前提(裁示 D-11④)
 
@@ -121,7 +130,7 @@
   1. `WHc2png` 對 `whOpt` 不挑選、不改寫、不加預設值,除自行擴充之 `execJsHead`/`execJsPost` 外整包傳給 `WHtml2png`(單一呼叫處);故 w-html2png 新增之選項(1.0.65 起 `opt.timeout`〔每次嘗試之允許時長,毫秒〕、`opt.onTrace`〔觀察回調〕)不必改程式即生效。語意以 w-html2png 之說明為準,本套件 JSDoc/README 只轉述並指向之,不另立語意。
   2. 轉傳須有測試守住,且以「值確實到達 w-html2png」為斷言(經 `onTrace` 之 `attempt` 事件的 `timeout` 欄位),不以耗時或出圖結果推斷:`timeout: 60000` 時被轉傳與被丟棄皆正常回圖,單看結果分辨不出。未給時 `attempt.timeout` 為 `null`(不得自行加入預設時限)。
   3. Server 請求端白名單(R12)**不含** `timeout`:逾時會關閉乃至強制結束該次所用之瀏覽器,服務預設為跨 request 共用之 alive 常駐瀏覽器,關閉時並發中之其他 request 會失敗(w-html2png README〈單次出圖之允許時長〉瀏覽器層),屬行程類設定(同 `retry`、`executablePath`);若開放,請求端可給極大值取消伺服器端之時限,或給極小值使共用瀏覽器反覆被關閉。只能由伺服器端 `opt.whOpt.timeout` 提供;請求端給了被忽略並列入 `ignoredWhOpt`,雙向皆測(不得放寬亦不得收緊伺服器端之值)。`onTrace` 為函數,無法經 JSON/JSON5 傳入,亦不在白名單。
-- 站點:`src/WHc2png.mjs:319`(轉傳呼叫處)、`:67-68`(JSDoc);`src/WHc2pngServer.mjs:18`(白名單,上方註解載明 `timeout` 不在列之理由)、JSDoc 兩處。
+- 站點:`src/WHc2png.mjs:331`(轉傳呼叫處)、`:100-101`(JSDoc);`src/WHc2pngServer.mjs:19`(白名單,上方註解載明 `timeout` 不在列之理由)、JSDoc 兩處。
 - 盤點:Grep `await WHtml2png\(` 於 `src/`(1 筆,第 5 參數為整包 `whOpt`);Grep `keysWhOptReq =` 於 `src/WHc2pngServer.mjs`(不含 `timeout`、`onTrace`)。
 - 測試:`test/unit-whOptTimeout.test.mjs`(#61 第 2 節兩項、single 模式、未給時 `attempt.timeout===null`)、`test/api-WHc2pngServerSecurity.test.mjs`(請求端 `timeout` 既不能放寬〔伺服器端 1ms、請求端 60000 → 仍逾時〕也不能收緊〔伺服器端 60000、請求端 1 → 仍回圖〕,皆列入 `ignoredWhOpt`)。輔助 `test/tools/trace.mjs`(`makeTrace`:收集 `onTrace` 事件與 `wait(type, n)` 事件同步)。
 - 變異(2026-11-03,於副本,全數被擊殺):轉傳前刪 `timeout`、改鍵名、乘 2、刪 `onTrace`、未給時加預設時限、Server 白名單加 `timeout`、Server 丟棄伺服器端 `timeout`。
@@ -138,7 +147,7 @@
   5. **驗收以事件為準,不以耗時**:環境變數 `W_HC2PNG_CHROME_TRACE=<檔>` 時,`chromeExe.mjs` 將取得時之 `onTrace`/`onProgress` 事件逐列(JSON,含 pid)附加於該檔;`node test/tools/chromeTrace.mjs <檔>` 判讀(離開碼 0=只下載一次、1=違反、2=無事件):`download` 事件只出現於單一 pid、同一檔不重複、`publish` placed/replaced 至多 1 次、無 `lock-wait` timeout、無 `settle ok=false`。`unit-chromeAcquire` 之「concurrent acquisition」另以 3 個真實子行程(`test/tools/childAcquire.mjs`,經共用工具之公開入口取得並收集事件)並行取得,以 `judgeTrace` 判讀該 3 行程之事件(快取為空時由其中一方下載一次、其餘等候;已備妥時無下載),其事件亦照常寫入驗收事件檔。
   6. 不靠 `--require` 之全域前置、不改 `scripts.test`(固定寫法)。
 - 驗收(重跑):清空 `node_modules/w-html2png/bin-cache`(先確認其下無目錄連結)→ `W_HC2PNG_CHROME_TRACE=./tmp/x.jsonl npm test` 全綠 → `node test/tools/chromeTrace.mjs ./tmp/x.jsonl` 為 ok;另清空後單檔 `npx mocha --no-parallel test/unit-inject.test.mjs --timeout 180000`(隱式取得者)、`test/unit-hcResolve.test.mjs`(明給者)與 `test/unit-chromeAcquire.test.mjs`(3 個並行子行程)各一次。修前紅之重現(第 632 項):舊測試於清空快取後 `npx mocha --parallel "test/*.test.mjs" --timeout 60000`(縮小時限)為 20 passing / 7 failing;同指令於修後(當時 70 passing,新增案至 73)0 failing。第 633 項(移除 seed):新測試對改前之測試端程式碼(以新名稱表達改前行為之墊片)4 案轉紅(無 seed、倍數、實清單預算、每檔上限);鎖之存在與並行只下載一次兩類案對改前不能轉紅(改前由 seed 取得鎖,行為相同),以對 w-html2png 1.0.94 之 `dist` 之變異證明鑑別力(見〈變異〉)。2026-11-25 實測(清空快取後):`npm test` 79 passing,事件檔 1 個行程 `download` 8 次、`publish placed` 1 次、8 個行程 `lock-wait start`/`end hit:true`,判讀離開碼 0;三個單檔皆各 1 行程下載 8 次。
-- 站點全集(2026-11-25):`rg` 或 Grep `await getChrome(Exe|Info)\(this\)` 於 `test/*.test.mjs` 命中 8 檔(見 §2.1 R19 列),`unit-buildScript` 不用 Chrome;全集由 `unit-chromeAcquire` 之「wiring」案自動自檔案系統取得並逐檔斷言。
+- 站點全集(2026-11-25):`rg` 或 Grep `await getChrome(Exe|Info)\(this\)` 於 `test/*.test.mjs` 命中 8 檔(見 §2.1 R19 列;2026-12-11 起 10 檔,新增 `unit-WHc2pngOpt`、`api-WHc2pngServerOpt`),`unit-buildScript` 不用 Chrome;全集由 `unit-chromeAcquire` 之「wiring」案自動自檔案系統取得並逐檔斷言。
 - 已知限制:①環境變數 `W_BIN_MIRROR` 設定時 `fsEnsureBinsBudget` 隨之放大(每個來源先試鏡像;實清單單一預算 75,070,000 ms、兩倍 150,140,000 ms 約 41.7 小時,仍小於 mocha 計時器上限 2^31-1),此為預算函數之正確行為,hook 時限只是上限;②`lock-skip`(無法建立鎖而不加鎖取得)時判讀器判違反;③`unit-dist`/`unit-hcResolve` 之出圖子行程未給 `executablePath` 時於子行程內隱式取得(快取命中只校驗,不下載;其事件不入記錄);④事件檔只附加不清,驗收前先刪除;⑤接線掃描為正規式(去註解後),不判「是否涵蓋全部 `it`」之執行順序,執行順序由清空快取之實跑驗收;⑥「concurrent acquisition」於快取已備妥時只證明無下載與完整檔案組(無法證明鎖),鎖之實證靠 `main` 含 `lock-wait` 之守門與清空快取之驗收;⑦`unit-chromeAcquire` 之子行程經共用工具取得,該檔不列入接線掃描(掃描器排除本檔),其取得放在該 describe 之 `before` 並以 `CHROME_BUDGET_MS` 為時限。
 - 測試:`test/unit-chromeAcquire.test.mjs`(35 案:時限預算 7〔hook 時限、ctx 檢查、先設時限且只傳共用選項、預算 = 函數 × 倍數與選項傳遞、鏡像環境變數於呼叫當下讀取、實清單核對、每檔上限不短於預設且共用選項維持空物件〕、公開入口 6〔無 seed 且恰一處呼叫、選項與結果原樣、預設即真實公開入口且為同一選項物件、失敗原樣拋出〔含同步拋錯〕、`main` 含鎖、wsemi ≥ 1.9.76〕、並行取得 2〔3 個真實子行程之檔案組、事件判讀與 hook 時限〕、逐點接線與集中與掃描器自測 12、事件判讀與判讀 CLI 8);跑 Chrome 之 8 檔之 `before` 為真實接縫(不用替身)。輔助 `test/tools/childAcquire.mjs`(子行程:經共用工具取得並回報事件)。`test/tools/child.mjs` 之 `runNode` 起子行程補 `windowsHide: true`。
 - 變異(2026-11-25,27 項全數被擊殺,腳本隨結案清除):移除或誤寫逐點呼叫(隱式與明給各站)、取得移入 `it`、測試檔直呼 `ensureBins`、時限改 180000、下載次數或解壓批數常數過小、不傳 `totalMs`、時限設在取得之後、略過 ctx 檢查、預算公式漏批數、事件 pid 被覆蓋、判讀器漏判多行程下載/無事件/`lock-skip`/未結束之行程、判讀 CLI 恆不輸出、seed 移除/順序顛倒/漏 `pkgRoot`/失敗被吞/清單路徑錯、wsemi 宣告低於 1.9.75、掃描器不去註解/漏匯入式/漏 `it.only` 等。存活之等價變異:判讀 CLI 之主模組判定改用未取 realpath 之 `argv[1]`(只在經目錄連結啟動時有別,本機無法在不建連結下重現,未驗)。
@@ -155,6 +164,8 @@
 | `test/unit-buildScript.test.mjs` | unit | R3(不用 Chrome) |
 | `test/unit-inject.test.mjs` | unit | R7、R8、R19(隱式取得者) |
 | `test/api-WHc2pngServerSecurity.test.mjs` | api(埠 9022–9028) | R12、R13、R14、R17、R19(`before` 取 chrome 路徑)、R18(請求端 `timeout` 不放寬亦不收緊,埠 9027、9028) |
+| `test/unit-WHc2pngOpt.test.mjs` | unit(真 Chrome,alive;非 Windows `skip`) | R20、R21、R22(`rulebook_input.md`)、R19(`before` 取得) |
+| `test/api-WHc2pngServerOpt.test.mjs` | api(埠 9029–9034;預設埠 8080 之案於 8080 被占用時略過) | R12、R14、R23、R24、R25、R26(`rulebook_input.md`)、R19(`before` 取得) |
 | `test/unit-whOptTimeout.test.mjs` | unit(真 Chrome,Windows;非 Windows `skip`) | R18、R19 |
 | `test/unit-publicEntry.test.mjs` | unit | R17、R19(巢狀 describe 之 `before` 取得) |
 | `test/unit-chromeAcquire.test.mjs` | unit(以替身驗接線;「concurrent acquisition」以 3 個子行程經公開入口取得,快取已備妥時不下載) | R19(時限預算、無 seed 與公開入口、並行只下載一次、逐點接線、集中、事件判讀) |
@@ -163,28 +174,29 @@
 | `test/tools/childAcquire.mjs` | 輔助(非測試檔;子行程) | R19(經共用工具取得並回報 `onTrace`/`onProgress` 事件,供 `unit-chromeAcquire` 並行取得案) |
 | `test/tools/chromeTrace.mjs` | 輔助(非測試檔;CLI) | R19(`judgeTrace`:判讀 `W_HC2PNG_CHROME_TRACE` 事件檔是否只下載一次) |
 | `test/tools/buildCopy.mjs` | 輔助(非測試檔) | R1、R2、R3、R5(`makeBuildCopy`/`runToolg`:副本並指定 cwd 執行 toolg 腳本,dspec 規則 4) |
+| `test/tools/measureSize.mjs` | 輔助(非測試檔;CLI,只支援 Windows) | R20(尺寸上限之實測:出圖成敗、耗時、新起 chrome 之記憶體峰值;調整上限常數前重測) |
 
 ## 2.1 站點與判準(2026-10-14 run02 實作後)
 
 | 規則 | 判準 | 站點 |
 |---|---|---|
-| R1 | 已套 | `src/WHc2png.mjs:8`(引 `w-html2png` main);`toolg/gDistRollup.mjs:19-23`(globals = fs/module/w-html2png)、`:24-28`(external) |
+| R1 | 已套 | `src/WHc2png.mjs:9`(引 `w-html2png` main);`toolg/gDistRollup.mjs:19-23`(globals = fs/module/w-html2png)、`:24-28`(external) |
 | R2 | 已套 | `toolg/gDistRollup.mjs:15` |
 | R3 | 已套(依 dspec〈自有套件之發布與建置腳本〉規則 4) | `toolg/gDistRollup.mjs:33-36`(失敗 `process.exitCode = 1`);`toolg/cleanFolder.mjs:4-5`(直接呼叫 w-package-tools 之 `cleanFolder`) |
-| R4 | 已套 | `src/WHc2png.mjs:13`(`createRequire(import.meta.url)`)、`:33-40`(延遲讀取並快取)、`:240`(首次呼叫時取得);Grep 盤點僅命中 `:12` 之註解 |
+| R4 | 已套 | `src/WHc2png.mjs:14`(`createRequire(import.meta.url)`)、`:37-45`(延遲讀取並快取;讀取失敗之訊息見 R22)、`:260`(首次呼叫時取得);Grep 盤點僅命中 `:13` 之註解 |
 | R5、R9 | 已套 | `test/unit-dist.test.mjs` |
 | R6、R10 | 已套 | `test/tools/png.mjs`、`test/tools/assertChart.mjs`;各出圖案例首行 `if (!isWindows()) { this.skip() }` |
-| R7 | 已套(執行碼 0 處);刻意不套:`src/WHc2png.mjs:82` 為 JSDoc 範例之 `h.replace('{b64}', b64)`(b64 不含 `$`,屬使用者端示範碼) | — |
-| R8 | 已套 | `src/WHc2png.mjs:252-257` |
+| R7 | 已套(執行碼 0 處);刻意不套:`src/WHc2png.mjs:117` 為 JSDoc 範例之 `h.replace('{b64}', b64)`(b64 不含 `$`,屬使用者端示範碼) | — |
+| R8 | 已套 | `src/WHc2png.mjs:272-277` |
 | R11 | 刻意不套於 API(待 w-html2png 第 29 項);測試已斷言非空白 | — |
-| R12 | 已套 | `src/WHc2pngServer.mjs:18`(白名單)、`:81-84`(伺服器端 whOpt)、`:135-148`(過濾與記錄)、`:162-165`、`:179-182`(回應 `ignoredWhOpt`) |
-| R13 | 已套 | `src/WHc2pngServer.mjs:69-72`、`:198` |
-| R14 | 已套 | `src/WHc2pngServer.mjs:75-78`、`:200` |
+| R12 | 已套 | `src/WHc2pngServer.mjs:19`(白名單)、`:74-75`(伺服器端 whOpt,只讀 opt 之自有屬性)、`:132-144`(過濾與記錄;log 之鍵名去控制字元見 R26)、`:159-161`、`:177-179`(回應 `ignoredWhOpt`) |
+| R13 | 已套 | `src/WHc2pngServer.mjs:68-69`、`:195` |
+| R14 | 已套 | `src/WHc2pngServer.mjs:71-72`(`isbol`／`iseobj`,2026-12-11 第 1056 項起;行為等價)、`:197` |
 | R15 | 已套 | `README.md`〈Server security notes〉;`src/WHc2pngServer.mjs` JSDoc |
 | R16 | 已套 | `package.json:16` |
-| R17 | 已套(對 w-html2png 之深層匯入 0 處) | `test/tools/chromeExe.mjs`(唯一取 chrome 路徑處,`import WHtml2png from 'w-html2png'`)、`test/unit-dist.test.mjs`、`test/unit-hcResolve.test.mjs`、`test/api-WHc2pngServerSecurity.test.mjs` 之 `before`;`src/WHc2png.mjs:8` |
-| R18 | 已套 | `src/WHc2png.mjs:319`(整包轉傳)、`:67-68`(JSDoc);`src/WHc2pngServer.mjs:18`(白名單不含 `timeout`) |
-| R19 | 已套(使用 Chrome 之測試檔 8 檔皆於 `before` 取得 8/8;`ensureBins(`/`fsEnsureBins(` 於 `chromeExe.mjs` 以外 0 處);刻意不套:`unit-buildScript`(不用 Chrome)、`unit-chromeAcquire`(以替身驗證接線;其子行程之取得經共用工具,不列入接線掃描) | 取得點 `test/tools/chromeExe.mjs:27,:31`(`CHROME_PARALLEL_FACTOR`、`CHROME_ACQUIRE_OPT`)、`:35`(`chromeBudgetMs`)、`:56,:62`(`chromeBudgetNow`、`CHROME_BUDGET_MS`)、`:66`(`applyChromeBudget`)、`:106`(`ensureChromeBins`:只經公開入口)、`:113`(`acquireChrome`)、`:132,:143`(`getChromeInfo`/`getChromeExe`);呼叫點(皆 `before` 內,明給者置於 hook 首句):`test/unit-WHc2png.test.mjs:124`、`unit-inject.test.mjs:75`、`api-WHc2pngServer.test.mjs:85`(隱式者)、`api-WHc2pngServerSecurity.test.mjs:91`、`unit-dist.test.mjs:82`、`unit-hcResolve.test.mjs:46`、`unit-whOptTimeout.test.mjs:39`、`unit-publicEntry.test.mjs:91`。盤點指令:Grep `await getChrome(Exe\|Info)\(this\)` 於 `test/*.test.mjs`;Grep `WHtml2png\s*\.\s*ensureBins\s*\(\|fsEnsureBins\s*\(` 於 `test/`(僅 `chromeExe.mjs` 與 `unit-chromeAcquire` 之說明字串) |
+| R17 | 已套(對 w-html2png 之深層匯入 0 處) | `test/tools/chromeExe.mjs`(唯一取 chrome 路徑處,`import WHtml2png from 'w-html2png'`)、`test/unit-dist.test.mjs`、`test/unit-hcResolve.test.mjs`、`test/api-WHc2pngServerSecurity.test.mjs` 之 `before`;`src/WHc2png.mjs:9` |
+| R18 | 已套 | `src/WHc2png.mjs:331`(整包轉傳)、`:100-101`(JSDoc);`src/WHc2pngServer.mjs:19`(白名單不含 `timeout`) |
+| R19 | 已套(使用 Chrome 之測試檔 10 檔皆於 `before` 取得 10/10,2026-12-11 第 1056 項新增 `unit-WHc2pngOpt`、`api-WHc2pngServerOpt` 二檔;`ensureBins(`/`fsEnsureBins(` 於 `chromeExe.mjs` 以外 0 處);刻意不套:`unit-buildScript`(不用 Chrome)、`unit-chromeAcquire`(以替身驗證接線;其子行程之取得經共用工具,不列入接線掃描) | 取得點 `test/tools/chromeExe.mjs:27,:31`(`CHROME_PARALLEL_FACTOR`、`CHROME_ACQUIRE_OPT`)、`:35`(`chromeBudgetMs`)、`:56,:62`(`chromeBudgetNow`、`CHROME_BUDGET_MS`)、`:66`(`applyChromeBudget`)、`:106`(`ensureChromeBins`:只經公開入口)、`:113`(`acquireChrome`)、`:132,:143`(`getChromeInfo`/`getChromeExe`);呼叫點(皆 `before` 內,明給者置於 hook 首句):`test/unit-WHc2png.test.mjs:124`、`unit-inject.test.mjs:75`、`api-WHc2pngServer.test.mjs:85`(隱式者)、`api-WHc2pngServerSecurity.test.mjs:91`、`unit-dist.test.mjs:82`、`unit-hcResolve.test.mjs:46`、`unit-whOptTimeout.test.mjs:39`、`unit-publicEntry.test.mjs:91`、`unit-WHc2pngOpt.test.mjs:95`、`api-WHc2pngServerOpt.test.mjs:113`(後二者為隱式者)。盤點指令:Grep `await getChrome(Exe\|Info)\(this\)` 於 `test/*.test.mjs`;Grep `WHtml2png\s*\.\s*ensureBins\s*\(\|fsEnsureBins\s*\(` 於 `test/`(僅 `chromeExe.mjs` 與 `unit-chromeAcquire` 之說明字串) |
 
 ## 3. 已知限制(文件化)
 
@@ -199,5 +211,6 @@
 
 ## 4. 破壞性變更紀錄
 
+- 2026-12-11(主控排程第 1056 項,R20–R26 見 `rulebook_input.md`):WHc2png 之 `width`、`height`、`scale` 給了而無效(含不大於 0、超過上限 20000/20000/10)不再 reject(移除 `'width is not a number'`、`'width <= 0'` 等,height、scale 同),改取預設 700/400/3;輸出像素總量超過 64000000 時三者皆取預設;讀 highcharts 失敗之訊息改為固定 `'can not read highcharts'`;`execJsHead`/`execJsPost` 非字串非陣列改視為未給(原拋 `TypeError`)。WHc2pngServer:`opt.port` 給了而非 1～65535 之整數(含 0)改為同步拋錯(原退回 8080、隨機埠或被轉換);`opt` 給了而非一般物件改為同步拋錯,且只讀自有屬性;請求未帶尺寸改以預設出圖(原回 `'width is not a number'`);JSON5 解析失敗改回固定訊息;回應之 `err` 不再帶 `'Error: '` 等前綴。已寫入 README〈Breaking changes〉與 JSDoc。
 - 2026-10-31(主控排程第 182 項):相依升至 `w-html2png` ^1.0.57、`wsemi` ^1.9.33(不保留舊版相容)。w-html2png 1.0.57 之變更波及本套件:自帶 Chrome 改經 `ensureBins()` 取得並快取於 `bin-cache/`(與 cwd 無關)、移除 `W_HTML2PNG_CHROME_DIR`/`W_HTML2PNG_SKIP_DOWNLOAD`(改 `W_BIN_CACHE`/`W_BIN_MIRROR`/`W_BIN_OFFLINE`)、取不到 Chrome 時 reject `[錯誤碼] 說明`、移除深層匯入點 `src/autoDownloadFiles.mjs`(R17)。w-hc2png 之公開 API(`WHc2png`、`WHc2pngServer`)未變;已寫入 README〈Breaking changes〉。
 - 2026-10-14(run02):Server 請求端 `whOpt` 改白名單(R12);Server 預設只綁本機(R13);highcharts 改用本套件宣告之版本(不再讀 cwd 根目錄之 highcharts,R4);同行程與使用者自引之 w-html2png(main)共用常駐瀏覽器(R1/R9)。

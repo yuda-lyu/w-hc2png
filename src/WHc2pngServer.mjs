@@ -1,14 +1,15 @@
 import Hapi from '@hapi/hapi'
 import JSON5 from 'json5'
 import get from 'lodash-es/get.js'
-import isint from 'wsemi/src/isint.mjs'
+import isbol from 'wsemi/src/isbol.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
 import iseobj from 'wsemi/src/iseobj.mjs'
 // import ispm from 'wsemi/src/ispm.mjs'
-import cint from 'wsemi/src/cint.mjs'
-import cstr from 'wsemi/src/cstr.mjs'
 // import haskey from 'wsemi/src/haskey.mjs'
 import genPm from 'wsemi/src/genPm.mjs'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
+import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
+import maskDiagCtrl from 'wsemi/src/maskDiagCtrl.mjs'
 import WHc2png from './WHc2png.mjs'
 
 
@@ -29,13 +30,18 @@ let keysWhOptReq = ['mode', 'scriptsHead', 'stylesHead', 'execJsHead', 'execJsPo
  * 涉及路徑、行程、寫檔之設定只能由伺服器端之opt.whOpt提供。字串opt與execJs類設定會在以--no-sandbox啟動之Chrome內執行任意JS，
  * 屬功能固有，故服務預設只綁本機(opt.host='localhost')，對外提供時應置於閘道之後並限制來源
  *
+ * 請求之width、height、scale原樣轉給WHc2png，未給、null或無效(含超過上限)時以WHc2png之預設出圖(見WHc2png之width、height、scale)；
+ * 請求之whOpt為無法解析之JSON5字串時回應err為'invalid whOpt: must be a valid JSON5 text'；回應之err只含錯誤訊息(不帶'Error: '等前綴)
+ *
  * @class
- * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {Integer} [opt.port=8080] 輸入Hapi伺服器所在port，預設8080
+ * @param {Object} [opt={}] 輸入設定物件，須為一般物件(只讀其自有屬性)，給了而非一般物件(字串、陣列、數字、類別實例等)時同步拋出Error('invalid opt: must be a readable object')，預設{}
+ * @param {Integer} [opt.port=8080] 輸入Hapi伺服器所在port，須為1~65535之整數(數字字串亦可)，給了而無效(含0、負數、小數、超過65535、Infinity、'0x10')時同步拋出Error('invalid opt.port: must be an integer from 1 to 65535')，未給或null取預設，預設8080
  * @param {String} [opt.apiName='api'] 輸入http API伺服器網址的api名稱，預設'api'
  * @param {String} [opt.host='localhost'] 輸入Hapi伺服器綁定之主機字串，預設'localhost'只接受本機連線，給予'0.0.0.0'等則對外開放，預設'localhost'
  * @param {Boolean|Object} [opt.cors=true] 輸入Hapi之routes.cors設定，true為允許任意來源之網頁跨域呼叫，false為不允許，亦可給予Hapi之cors設定物件，預設true
  * @param {Object} [opt.whOpt={}] 輸入伺服器端之繪圖設定物件(同WHc2png之whOpt)，可含executablePath、retry、timeout(單次出圖之允許時長毫秒，見WHc2png之whOpt.timeout)、writeError、fdErr等，request之白名單鍵會覆蓋同名鍵(timeout不在白名單，請求端給了會被忽略)，預設{}
+ * @param {Boolean} [opt.debug=false] 輸入是否於apiName、host、cors、whOpt給了而無效(改用預設)時輸出警告布林值，須恰為true才生效，警告為固定詞彙(不含輸入值)，同一鍵每個行程只警告一次，預設false
+ * @param {Function} [opt.funLog=null] 輸入警告之輸出函數，格式為(msg)=>{}，僅opt.debug為true時使用，未給則用console.warn，預設null
  * @returns {Promise} 回傳Promise，resolve為已啟動之Hapi server實例，可於需要時呼叫server.stop()關閉服務
  * @example
  *
@@ -50,38 +56,23 @@ let keysWhOptReq = ['mode', 'scriptsHead', 'stylesHead', 'execJsHead', 'execJsPo
  */
 function WHc2pngServer(opt) {
 
-    //port
-    let port = get(opt, 'port')
-    if (!isint(port)) {
-        port = 8080
-    }
-    port = cint(port)
-    port = Math.max(port, 0)
+    //rd, 讀opt之自有屬性(帳本R23): opt非一般物件時讀嚴格鍵port即同步拋錯
+    let rd = getOptReader('w-hc2png WHc2pngServer', opt)
+
+    //port, K3例外之鍵(帳本R23): 給了而非1~65535之整數即同步拋錯(訊息不含值), 未給取8080
+    let port = rd.strictInt('port', 8080, { use: 'port' }, 'an integer from 1 to 65535')
 
     //apiName
-    let apiName = get(opt, 'apiName')
-    if (!isestr(apiName)) {
-        apiName = 'api'
-    }
-    apiName = cstr(apiName)
+    let apiName = rd('apiName', 'api', isestr, 'a non-empty string', '\'api\'')
 
     //host, 預設只綁本機(帳本R13)
-    let host = get(opt, 'host')
-    if (!isestr(host)) {
-        host = 'localhost'
-    }
+    let host = rd('host', 'localhost', isestr, 'a non-empty string', '\'localhost\'')
 
     //cors, 預設允許跨域(維持既有行為), 可給false或Hapi之cors設定物件(帳本R14)
-    let cors = get(opt, 'cors')
-    if (cors !== false && cors !== true && !iseobj(cors)) {
-        cors = true
-    }
+    let cors = rd('cors', true, (v) => isbol(v) || iseobj(v), 'a boolean or a non-empty object', 'true')
 
     //whOptServer, 伺服器端之繪圖設定, 涉及路徑、行程、寫檔之設定只能由此提供(帳本R12)
-    let whOptServer = get(opt, 'whOpt')
-    if (!iseobj(whOptServer)) {
-        whOptServer = {}
-    }
+    let whOptServer = rd('whOpt', {}, iseobj, 'a non-empty object', '{}')
 
     //kpPlotfun
     let kpPlotfun = get(opt, 'kpPlotfun')
@@ -115,17 +106,22 @@ function WHc2pngServer(opt) {
                 // console.log('req', req)
                 // console.log('data', data)
 
-                //width = 700, height = 400, scale = 3, plotFun
-                let width = get(data, 'width', null)
-                let height = get(data, 'height', null)
-                let scale = get(data, 'scale', null)
+                //width, height, scale, 原樣轉給WHc2png, 未給、null或無效者由WHc2png取其預設(帳本R24, 預設之單一來源為WHc2png)
+                let width = get(data, 'width')
+                let height = get(data, 'height')
+                let scale = get(data, 'scale')
                 let opt = get(data, 'opt', null)
                 let whOpt = get(data, 'whOpt', null)
                 // console.log('opt', opt)
 
-                //若傳入whOpt是string得轉回object
+                //若傳入whOpt是string得轉回object, 無法解析時拋固定訊息(帳本R25, V20: 不帶輸入片段)
                 if (isestr(whOpt)) {
-                    whOpt = JSON5.parse(whOpt)
+                    try {
+                        whOpt = JSON5.parse(whOpt)
+                    }
+                    catch (err) {
+                        throw new Error('invalid whOpt: must be a valid JSON5 text')
+                    }
                 }
 
                 //whOpt, 預設物件
@@ -144,7 +140,7 @@ function WHc2pngServer(opt) {
                     }
                 }
                 if (ignoredWhOpt.length > 0) {
-                    console.log(`w-hc2png ignored whOpt keys from request: ${ignoredWhOpt.join(', ')}`)
+                    console.log(`w-hc2png ignored whOpt keys from request: ${ignoredWhOpt.map(maskDiagCtrl).join(', ')}`) //鍵名來自請求, 輸出前去控制字元(帳本R26)
                 }
 
                 //mode, 服務長駐預設alive重用常駐瀏覽器省去每次啟閉開銷, 呼叫端有指定則尊重其設定
@@ -174,9 +170,10 @@ function WHc2pngServer(opt) {
                     r = res
                 })
                 .catch((err) => {
-                    console.log('w-hc2png catch', err)
-                    err = err.toString()
-                    let ro = { err }
+                    //msg, 只取訊息(不帶'Error: '等前綴), console不輸出錯誤物件(堆疊含本機路徑)(帳本R25)
+                    let msg = getErrorMessage(err)
+                    console.log('w-hc2png catch', maskDiagCtrl(msg))
+                    let ro = { err: msg }
                     if (ignoredWhOpt.length > 0) {
                         ro.ignoredWhOpt = ignoredWhOpt
                     }

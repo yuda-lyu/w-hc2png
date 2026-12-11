@@ -45,13 +45,14 @@
     
     <section>
         <article>
-            <pre class="prettyprint source linenums"><code>import fs from 'fs'
-import { createRequire } from 'module'
+            <pre class="prettyprint source linenums"><code>import { createRequire } from 'module'
 import get from 'lodash-es/get.js'
-import isnum from 'wsemi/src/isnum.mjs'
+import isenum from 'wsemi/src/isenum.mjs'
 import iseobj from 'wsemi/src/iseobj.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
-import cdbl from 'wsemi/src/cdbl.mjs'
+import isarr from 'wsemi/src/isarr.mjs'
+import fsReadText from 'wsemi/src/fsReadText.mjs'
+import chkFsResult from 'wsemi/src/chkFsResult.mjs'
 import WHtml2png from 'w-html2png' //引用其main(CJS之dist), 打包時外部化而不內嵌, 使同行程只有一份常駐瀏覽器狀態(帳本R1, R9)
 
 
@@ -76,14 +77,46 @@ let fpsHighcharts = [
 let codesHighcharts = null
 
 
-//getCodesHighcharts, 取得highcharts程式碼, 讀取失敗時拋錯(不快取失敗結果, 下次呼叫重讀)
+//MSG_HC, 讀取highcharts失敗之固定訊息(帳本R22, V20: 不帶路徑與原錯誤之訊息)
+let MSG_HC = 'can not read highcharts'
+
+
+//getCodesHighcharts, 取得highcharts程式碼, 解析或讀取失敗時拋錯(訊息為MSG_HC; 不快取失敗結果, 下次呼叫重讀)
 let getCodesHighcharts = () => {
     if (codesHighcharts === null) {
         codesHighcharts = fpsHighcharts.map((fp) => {
-            return fs.readFileSync(requireSelf.resolve(`highcharts/${fp}`), 'utf8')
+            return chkFsResult(fsReadText(requireSelf.resolve(`highcharts/${fp}`)), MSG_HC)
         })
     }
     return codesHighcharts
+}
+
+
+//尺寸之上限(帳本R20, 依實測訂定): width、height至多20000, scale至多10, 輸出像素總量(width×scale)×(height×scale)至多64000000(8000×8000)
+let WIDTH_DEF = 700
+let HEIGHT_DEF = 400
+let SCALE_DEF = 3
+let WIDTH_MAX = 20000
+let HEIGHT_MAX = 20000
+let SCALE_MAX = 10
+let PIXELS_MAX = 64000000
+
+
+//toSize, 尺寸參數之取值(帳本R20, dspec K2、K3): 有效數字(含數字字串)且大於0、不超過上限者轉為數值, 未給或給了而無效(含超過上限)取預設
+let toSize = (v, def, max) => {
+    return isenum(v, { gt: 0, max }) ? Number(v) : def
+}
+
+
+//toJsList, execJsHead、execJsPost之取值(帳本R21): 非空字串轉單元素陣列, 陣列照用, 其餘(未給、空字串、null、數字、物件、布林)視為未給
+let toJsList = (v) => {
+    if (isestr(v)) {
+        return [v]
+    }
+    if (isarr(v)) {
+        return v
+    }
+    return []
 }
 
 
@@ -99,24 +132,24 @@ let getCodesHighcharts = () => {
  * 注入網頁之Highcharts程式碼取自本套件相依之highcharts(以本模組所在位置解析，不受工作目錄影響)，於第一次呼叫時讀取並快取
  *
  * @class
- * @param {Number} [width=700] 輸入圖片原始寬度數字，單位px，預設700
- * @param {Number} [height=400] 輸入圖片原始高度數字，單位px，預設400
- * @param {Number} [scale=3] 輸入欲將圖片放大比例數字，單位px，預設3
+ * @param {Number} [width=700] 輸入圖片原始寬度數字，單位px，須大於0且至多20000(數字字串亦可)，未給或給了而無效(非有效數字、不大於0、超過上限)時取預設，預設700
+ * @param {Number} [height=400] 輸入圖片原始高度數字，單位px，須大於0且至多20000(數字字串亦可)，未給或給了而無效(非有效數字、不大於0、超過上限)時取預設，預設400
+ * @param {Number} [scale=3] 輸入欲將圖片放大比例數字，須大於0且至多10(數字字串亦可)，未給或給了而無效(非有效數字、不大於0、超過上限)時取預設，預設3；各自取值後，若輸出像素總量(width×scale)×(height×scale)超過64000000(如8000×8000)，則三者皆取預設(輸出2100×1200)
  * @param {Object|String} [opt={}] 輸入Highcharts設定物件或字串，可給予iife執行程式碼直接回傳Highcharts設定物件，給予字串時為於網頁內執行之程式碼，須自行宣告opt且不得含字面之「&amp;lt;/script&amp;gt;」，預設{}
  * @param {Object} [whOpt={}] 輸入設定物件，預設{}
  * @param {String} [whOpt.mode='single'] 輸入瀏覽器使用模式字串，'single'代表每次呼叫啟閉瀏覽器，'alive'代表常駐瀏覽器供同行程重用，預設'single'
  * @param {String} [whOpt.executablePath=''] 輸入瀏覽器執行檔路徑字串，未給則使用w-html2png自帶之免安裝chrome(只支援Windows，首次使用時經w-html2png之ensureBins下載並校驗，快取於w-html2png套件根之bin-cache，與工作目錄無關，亦可預先呼叫WHtml2png.ensureBins取得，見w-html2png說明)；注意alive模式之常駐瀏覽器由同行程第一次呼叫決定執行檔，欲切換須先呼叫WHc2png.close()，預設''
  * @param {Array} [whOpt.stylesHead=[]] 輸入引用css程式碼網址陣列，預設[]
  * @param {Array} [whOpt.scriptsHead=[]] 輸入引用js程式碼網址陣列，預設[]
- * @param {String|Array} [whOpt.execJsHead=''] 輸入插入head內執行js程式碼字串或陣列，預設''
- * @param {String|Array} [whOpt.execJsPost=''] 輸入於dom末插入執行js程式碼字串或陣列，於繪圖程式碼之前執行，預設''
+ * @param {String|Array} [whOpt.execJsHead=''] 輸入插入head內執行js程式碼字串或陣列，非字串非陣列(null、數字、物件、布林)或空字串視為未給，預設''
+ * @param {String|Array} [whOpt.execJsPost=''] 輸入於dom末插入執行js程式碼字串或陣列，於繪圖程式碼之前執行，非字串非陣列(null、數字、物件、布林)或空字串視為未給，預設''
  * @param {Integer} [whOpt.retry=3] 輸入失敗重試次數整數，預設3
  * @param {Number} [whOpt.timeout=null] 輸入單次出圖(每次嘗試)之允許時長毫秒數，整包轉傳至w-html2png之opt.timeout，有效正數(數字或數字字串)且不超過2147483647，預設null；超過視為該次嘗試失敗並依retry重試，訊息開頭為`timeout[Nms] in 步驟`(步驟如funPageWait、context.newPage()、page.goto())，可據以判斷卡在哪一步；逾時後頁面關得掉者不重啟瀏覽器，尚無頁面或關不掉者關閉(必要時確認歸屬後強制結束)本呼叫所用之瀏覽器，alive模式下同用該常駐瀏覽器之並發呼叫會失敗，由各自之retry接住；每次嘗試最長約timeout加25秒，計時不含取得套件自帶chrome與重試前之等待；未給或非預期之輸入視為未給，不限時，行為與未給時相同；詳見w-html2png之opt.timeout
  * @param {Function} [whOpt.onTrace=null] 輸入觀察回調函數，格式為(e)=>{}，整包轉傳至w-html2png之opt.onTrace，e為凍結之事件物件{ type, ... }，於內部事件發生當下同步呼叫(供測試與診斷以事件而非等待時間同步)，其拋錯與回傳值皆忽略，預設null；事件type見w-html2png之opt.onTrace
  * @param {Boolean} [whOpt.writeError=false] 輸入是否輸出錯誤訊息至檔案布林值，預設false
  * @param {String} [whOpt.fdHtml='./_convertTemp'] 輸入臨時儲存繪圖用html檔之資料夾位置字串，僅給予whOpt.funGetUrl時才產生html暫存檔，預設'./_convertTemp'
  * @param {String} [whOpt.fdErr='./_convertTemp'] 輸入臨時儲存錯誤檔之資料夾位置字串，預設'./_convertTemp'
- * @returns {Promise} 回傳Promise，resolve為回傳base64圖片，reject為錯誤訊息
+ * @returns {Promise} 回傳Promise，resolve為回傳base64圖片，reject為錯誤訊息(本套件之訊息為固定字串，不含輸入值：opt非物件非字串時為'opt is not an effective object or string'，讀取本套件相依之highcharts失敗時為'can not read highcharts'；其餘來自w-html2png)
  * @example
  *
  * function genPlotHtml(fp, b64) {
@@ -251,31 +284,16 @@ async function WHc2png(width = 700, height = 400, scale = 3, opt = {}, whOpt = {
     //淺拷貝whOpt, 避免後續擴充execJsHead與execJsPost時改寫呼叫端物件, 導致重用同一whOpt時繪圖碼逐次疊加
     whOpt = { ...whOpt }
 
-    //width
-    if (!isnum(width)) {
-        return Promise.reject('width is not a number')
-    }
-    width = cdbl(width)
-    if (width &lt;= 0) {
-        return Promise.reject('width &lt;= 0')
-    }
+    //width, height, scale, 未給或給了而無效(含超過上限)取預設, 不reject(帳本R20)
+    width = toSize(width, WIDTH_DEF, WIDTH_MAX)
+    height = toSize(height, HEIGHT_DEF, HEIGHT_MAX)
+    scale = toSize(scale, SCALE_DEF, SCALE_MAX)
 
-    //height
-    if (!isnum(height)) {
-        return Promise.reject('height is not a number')
-    }
-    height = cdbl(height)
-    if (height &lt;= 0) {
-        return Promise.reject('height &lt;= 0')
-    }
-
-    //scale
-    if (!isnum(scale)) {
-        return Promise.reject('scale is not a number')
-    }
-    scale = cdbl(scale)
-    if (scale &lt;= 0) {
-        return Promise.reject('scale &lt;= 0')
+    //輸出像素總量超過上限時三者皆取預設(帳本R20)
+    if ((width * scale) * (height * scale) > PIXELS_MAX) {
+        width = WIDTH_DEF
+        height = HEIGHT_DEF
+        scale = SCALE_DEF
     }
 
     //opt
@@ -289,7 +307,7 @@ async function WHc2png(width = 700, height = 400, scale = 3, opt = {}, whOpt = {
         execJsHead = getCodesHighcharts()
     }
     catch (err) {
-        return Promise.reject(`can not read highcharts: ${err.message}`)
+        return Promise.reject(MSG_HC) //固定訊息, 不帶路徑與原錯誤之訊息(帳本R22)
     }
 
     //cOpt
@@ -336,11 +354,8 @@ async function WHc2png(width = 700, height = 400, scale = 3, opt = {}, whOpt = {
 
     `
 
-    //自動擴充execJsHead
-    let _execJsHead = get(whOpt, 'execJsHead', '')
-    if (isestr(_execJsHead)) {
-        _execJsHead = [_execJsHead]
-    }
+    //自動擴充execJsHead, 呼叫端所給者經toJsList取值(帳本R21)
+    let _execJsHead = toJsList(get(whOpt, 'execJsHead'))
     if (true) {
         _execJsHead = [
             ..._execJsHead,
@@ -349,11 +364,8 @@ async function WHc2png(width = 700, height = 400, scale = 3, opt = {}, whOpt = {
     }
     whOpt.execJsHead = _execJsHead
 
-    //自動擴充execJsPost
-    let _execJsPost = get(whOpt, 'execJsPost', '')
-    if (isestr(_execJsPost)) {
-        _execJsPost = [_execJsPost]
-    }
+    //自動擴充execJsPost, 呼叫端所給者經toJsList取值(帳本R21)
+    let _execJsPost = toJsList(get(whOpt, 'execJsPost'))
     if (true) {
         _execJsPost = [
             ..._execJsPost,
@@ -391,7 +403,7 @@ export default WHc2png
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 10 2026 07:02:41 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Fri Dec 11 2026 10:07:20 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
