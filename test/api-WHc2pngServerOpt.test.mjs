@@ -17,7 +17,7 @@ import { getChromeExe } from './tools/chromeExe.mjs'
 //帳本R24: 請求未帶width、height、scale(或為null、無效)時以WHc2png之預設(R20)出圖, 伺服端不另寫預設
 //帳本R25: 請求之whOpt為無法解析之JSON5字串時, 回應err為固定訊息'invalid whOpt: must be a valid JSON5 text'(V20, 不含輸入片段); 錯誤以getErrorMessage取訊息(不帶'Error: '等前綴), console不輸出錯誤物件(堆疊含本機路徑)
 //帳本R26: 請求之whOpt被忽略之鍵於console輸出前經maskDiagCtrl去控制字元; 回應之ignoredWhOpt照列原鍵名(契約)
-//帳本R14(HC5): cors判定改用isbol/iseobj, 行為等價(true、false、非空物件照用, 其餘取true)
+//帳本R14(第1499項): cors屬K3例外, 給了而非布林、非非空物件即同步拋錯, 非空物件照用(全部無效值與回應標頭之對照見api-WHc2pngServerStart.test.mjs)
 
 
 let fdCase = path.resolve('./test/_tmp/api-WHc2pngServerOpt')
@@ -232,11 +232,11 @@ describe(`api-WHc2pngServerOpt`, function() {
         let server = await WHc2pngServer({ port })
         try {
             let { r } = await withLogs(() => post(port, { width: 60, height: 50, scale: 1, opt: 123, whOpt: '{ zqxKey: 1, mode: \'alive\' }' }))
-            assert.strict.equal(r.j.err, 'opt is not an effective object or string')
+            assert.strict.equal(r.j.err, 'invalid opt: must be an object or a non-empty string of JavaScript code')
             assert.deepStrictEqual(r.j.ignoredWhOpt, ['zqxKey'])
             //空字串不交JSON5解析, 依K3視為未給(同修前): 不回JSON5之固定訊息而續行至WHc2png
             let { r: r2 } = await withLogs(() => post(port, { width: 60, height: 50, scale: 1, opt: 123, whOpt: '' }))
-            assert.strict.equal(r2.j.err, 'opt is not an effective object or string')
+            assert.strict.equal(r2.j.err, 'invalid opt: must be an object or a non-empty string of JavaScript code')
             assert.strict.equal(r2.j.ignoredWhOpt, undefined)
         }
         finally {
@@ -250,8 +250,8 @@ describe(`api-WHc2pngServerOpt`, function() {
         let server = await WHc2pngServer({ port })
         try {
             let { r, logs } = await withLogs(() => post(port, { width: 60, height: 50, scale: 1, opt: 123 }))
-            assert.strict.equal(r.j.err, 'opt is not an effective object or string')
-            assert.ok(logs.includes('w-hc2png catch opt is not an effective object or string'), `log: ${JSON.stringify(logs).slice(0, 300)}`)
+            assert.strict.equal(r.j.err, 'invalid opt: must be an object or a non-empty string of JavaScript code')
+            assert.ok(logs.includes('w-hc2png catch invalid opt: must be an object or a non-empty string of JavaScript code'), `log: ${JSON.stringify(logs).slice(0, 300)}`)
         }
         finally {
             await server.stop()
@@ -278,20 +278,26 @@ describe(`api-WHc2pngServerOpt`, function() {
         }
     })
 
-    //R14(HC5)正向對照(修前修後皆綠): cors為空物件或非布林非物件時取true, 非空物件照用(以無效opt使其不需出圖即回應)
-    it(`should keep the cors behavior for empty objects, non-booleans and objects `, async function() {
+    //R14(第1499項): cors為空物件或非布林非物件時同步拋錯, 不起動(修前取true而允許任意來源)
+    it(`should throw synchronously for an empty object or a non-boolean cors `, async function() {
+        for (let [label, cors] of [['{}', {}], ['\'x\'', 'x']]) {
+            let r = await tryStart({ port: 9034, cors })
+            assert.ok(r.thrown instanceof Error, `cors=${label}: expect a synchronous throw, got port[${r.port}]`)
+            assert.strict.equal(r.thrown.message, 'invalid opt.cors: must be a boolean or a non-empty object', `cors=${label}`)
+        }
+    })
+
+    //R14正向對照(修前修後皆綠): 非空物件照用, 未列之來源不允許(以無效opt使其不需出圖即回應)
+    it(`should follow a cors object `, async function() {
         let port = 9034
-        let origin = 'http://other.example'
-        for (let [label, cors, expect] of [['{}', {}, true], ['\'x\'', 'x', true], ['{ origin }', { origin: ['http://allowed.example'] }, false]]) {
-            let server = await WHc2pngServer({ port, cors })
-            try {
-                let r = await post(port, { width: 60, height: 50, scale: 1, opt: 123 }, { origin })
-                assert.strict.equal(r.j.err, 'opt is not an effective object or string', `cors=${label}`)
-                assert.strict.equal(r.headers.get('access-control-allow-origin') !== null, expect, `cors=${label}`)
-            }
-            finally {
-                await server.stop()
-            }
+        let server = await WHc2pngServer({ port, cors: { origin: ['http://allowed.example'] } })
+        try {
+            let r = await post(port, { width: 60, height: 50, scale: 1, opt: 123 }, { origin: 'http://other.example' })
+            assert.strict.equal(r.j.err, 'invalid opt: must be an object or a non-empty string of JavaScript code')
+            assert.strict.equal(r.headers.get('access-control-allow-origin'), null)
+        }
+        finally {
+            await server.stop()
         }
     })
 
@@ -301,7 +307,7 @@ describe(`api-WHc2pngServerOpt`, function() {
         let server = await WHc2pngServer({ port, apiName: 'zqxApi' })
         try {
             let r1 = await post(port, { width: 60, height: 50, scale: 1, opt: 123 }, {}, 'zqxApi')
-            assert.strict.equal(r1.j.err, 'opt is not an effective object or string')
+            assert.strict.equal(r1.j.err, 'invalid opt: must be an object or a non-empty string of JavaScript code')
             let r2 = await post(port, { width: 60, height: 50, scale: 1, opt: 123 })
             assert.strict.equal(r2.status, 404)
         }
@@ -310,7 +316,7 @@ describe(`api-WHc2pngServerOpt`, function() {
         }
     })
 
-    //R23: opt.debug為true時, 寬鬆讀取之鍵(apiName、host、cors、whOpt)給了而無效即取預設並經opt.funLog各警告一次, 訊息只含程式常數(不含值)
+    //R23: opt.debug為true時, 寬鬆讀取之鍵(apiName、host; cors與whOpt自第1499項起為嚴格鍵)給了而無效即取預設並經opt.funLog各警告一次, 訊息只含程式常數(不含值)
     it(`should warn with fixed messages for invalid lenient keys when opt.debug is true `, async function() {
         getOptReader.resetWarned() //警告每行程每鍵一次, 先重設使本案不受同行程其他案影響
         let msgs = []
@@ -318,10 +324,10 @@ describe(`api-WHc2pngServerOpt`, function() {
             msgs.push(msg)
         }
         let port = 9034
-        let server = await WHc2pngServer({ port, debug: true, funLog, apiName: 123, host: 456, cors: 'zqx', whOpt: 'zqx' })
+        let server = await WHc2pngServer({ port, debug: true, funLog, apiName: 123, host: 456 })
         try {
             let r = await post(port, { width: 60, height: 50, scale: 1, opt: 123 })
-            assert.strict.equal(r.j.err, 'opt is not an effective object or string')
+            assert.strict.equal(r.j.err, 'invalid opt: must be an object or a non-empty string of JavaScript code')
         }
         finally {
             await server.stop()
@@ -329,8 +335,6 @@ describe(`api-WHc2pngServerOpt`, function() {
         assert.deepStrictEqual(msgs, [
             '[w-hc2png WHc2pngServer] invalid opt.apiName: must be a non-empty string, using default \'api\'',
             '[w-hc2png WHc2pngServer] invalid opt.host: must be a non-empty string, using default \'localhost\'',
-            '[w-hc2png WHc2pngServer] invalid opt.cors: must be a boolean or a non-empty object, using default true',
-            '[w-hc2png WHc2pngServer] invalid opt.whOpt: must be a non-empty object, using default {}',
         ])
     })
 

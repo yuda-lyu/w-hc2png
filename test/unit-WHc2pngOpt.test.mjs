@@ -10,10 +10,11 @@ import { getChromeExe } from './tools/chromeExe.mjs'
 
 
 //帳本R20(排程第1056項): WHc2png之width、height、scale為帶預設之位置參數, 依dspec〈輸入參數之檢測機制〉K2視同opt鍵:
-//  undefined、null取預設(700、400、3); 給了而非有效數字(isenum: 'Infinity'、'0x10'、'1e400'、包裝物件等)、不大於0或超過上限(width、height至多20000, scale至多10)亦取預設(K3〈超出範圍亦同〉);
+//  undefined、null取預設(700、400、3); 給了而非有效數字(isenum: 'Infinity'、'0x10'、'1e400'、包裝物件等)或超出範圍(width、height為1至20000, scale大於0且至多10)亦取預設(K3〈超出範圍亦同〉);
 //  輸出像素總量(width×scale)×(height×scale)超過64000000時, 三者皆取預設; 有效者(含數字字串)轉為數值使用
 //帳本R21: whOpt.execJsHead、execJsPost為非空字串轉單元素陣列、陣列照用, 其餘(null、數字、物件、布林、空字串)視為未給(不得拋TypeError)
 //帳本R22: 讀本套件highcharts失敗時reject固定訊息'can not read highcharts'(V20: 不含路徑與原錯誤之訊息)
+//帳本R27、R28(第1499、1078項): whOpt非一般物件即reject, 空物件opt照常出圖(本檔以真瀏覽器各驗代表案, 全部形狀見unit-WHc2pngInput.test.mjs)
 //出圖以alive模式(retry: 1, timeout: 60000)進行, 斷言輸出PNG之寬高(=寬×scale、高×scale), 以此觀察WHc2png實際採用之值(不用替身)
 
 
@@ -161,6 +162,45 @@ describe(`unit-WHc2pngOpt`, function() {
         assert.deepStrictEqual(dimsOf(await draw(20001, 50, 1), 'width=20001'), [700, 50])
         assert.deepStrictEqual(dimsOf(await draw(60, 20001, 1), 'height=20001'), [60, 400])
         assert.deepStrictEqual(dimsOf(await draw(60, 50, 10.5), 'scale=10.5'), [180, 150])
+    })
+
+    //R20下界: width、height小於1(含經下層取整後為1之0.5至1)取預設, 恰為1者照用
+    it(`should use the default when width or height is below 1 `, async function() {
+        if (!isWindows()) {
+            this.skip()
+        }
+        assert.deepStrictEqual(dimsOf(await draw(0.3, 50, 1), 'width=0.3'), [700, 50])
+        assert.deepStrictEqual(dimsOf(await draw(0.7, 50, 1), 'width=0.7'), [700, 50])
+        assert.deepStrictEqual(dimsOf(await draw(60, 0.7, 1), 'height=0.7'), [60, 400])
+        assert.deepStrictEqual(dimsOf(await draw(1, 1, 10), '1,1,10'), [10, 10])
+    })
+
+    //R28: 空物件opt以Highcharts之預設出圖(標題等可見, 非空白)
+    it(`should draw a chart when opt is an empty object `, async function() {
+        if (!isWindows()) {
+            this.skip()
+        }
+        let r = await draw(300, 200, 1, whOptBase, {})
+        assert.ok(r.err === null, `expect resolve, got reject [${errText(r.err)}]`)
+        assertChartPng(Buffer.from(r.b64, 'base64'), { width: 300, height: 200, minNonWhite: 100, name: 'empty-opt' })
+    })
+
+    //R27: 真模組對非一般物件之whOpt亦reject固定字串(類別實例之executablePath指向不存在之檔: 若到達出圖, 訊息會是w-html2png者); 無原型物件照常出圖
+    it(`should reject a whOpt that is not a plain object and accept a null-prototype one `, async function() {
+        if (!isWindows()) {
+            this.skip()
+        }
+        class WithPath {
+            constructor() {
+                this.executablePath = path.join(fdCase, 'not-exist.exe')
+            }
+        }
+        for (let [label, whOpt] of [['\'ab\'', 'ab'], ['class instance', new WithPath()]]) {
+            let r = await draw(60, 50, 1, whOpt)
+            assert.strict.equal(r.err, 'invalid whOpt: must be a readable object', `whOpt=${label}`)
+        }
+        let r = await draw(60, 50, 1, Object.assign(Object.create(null), whOptBase))
+        assert.deepStrictEqual(dimsOf(r, 'null prototype'), [60, 50])
     })
 
     //R20輸出像素總量: 恰為64000000時照用(8000×8000, 瀏覽器記憶體峰值約1.4 GB、約5秒, 見帳本R20實測表), 超過時三者皆取預設(2100×1200)

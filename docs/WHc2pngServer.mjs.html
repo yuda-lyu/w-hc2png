@@ -51,10 +51,12 @@ import get from 'lodash-es/get.js'
 import isbol from 'wsemi/src/isbol.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
 import iseobj from 'wsemi/src/iseobj.mjs'
+import isPlainObj from 'wsemi/src/isPlainObj.mjs'
 // import ispm from 'wsemi/src/ispm.mjs'
 // import haskey from 'wsemi/src/haskey.mjs'
 import genPm from 'wsemi/src/genPm.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
+import getDiagBriefErr from 'wsemi/src/getDiagBriefErr.mjs'
 import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
 import maskDiagCtrl from 'wsemi/src/maskDiagCtrl.mjs'
 import WHc2png from './WHc2png.mjs'
@@ -64,6 +66,33 @@ import WHc2png from './WHc2png.mjs'
 //timeout(帳本R18)不在此列: 逾時會關閉乃至強制結束該次所用之瀏覽器(服務預設為跨request共用之alive常駐瀏覽器, 並發中之其他request會失敗), 屬行程類設定, 只能由伺服器端opt.whOpt提供;
 //若開放, 請求端可給極大值取消伺服器端之時限, 或給極小值使共用瀏覽器反覆被關閉; onTrace為函數, 本就無法經JSON/JSON5傳入, 亦不在此列
 let keysWhOptReq = ['mode', 'scriptsHead', 'stylesHead', 'execJsHead', 'execJsPost']
+
+
+//MSG_SETTING, MSG_PATH, 起動時Hapi拒收設定、拒收路徑之固定訊息(帳本R29, V20: 不帶輸入值與Hapi之訊息)
+let MSG_SETTING = 'invalid opt.host or opt.cors: must be valid settings of a Hapi server'
+let MSG_PATH = 'invalid opt.apiName: must be a valid Hapi route path'
+
+
+//genStartError, 監聽失敗(埠被占用、主機名無法解析等)之固定錯誤(帳本R29): Node之訊息含主機、位址與埠, 只取允許集合內之系統錯誤碼, 附於訊息與code
+let genStartError = (err) => {
+    let code = getDiagBriefErr(err).errCode
+    if (code === undefined) {
+        return new Error('can not start server')
+    }
+    return Object.assign(new Error(`can not start server (code ${code})`), { code })
+}
+
+
+//isCors, opt.cors是否有效(帳本R14): 布林, 或非空物件; 有自有鍵origin而其值為undefined者(如來源白名單之變數未定義)無效, Hapi會對其套用預設之任意來源
+let isCors = (v) => {
+    if (isbol(v)) {
+        return true
+    }
+    if (!iseobj(v)) {
+        return false
+    }
+    return !(Object.prototype.hasOwnProperty.call(v, 'origin') &amp;&amp; v.origin === undefined)
+}
 
 
 /**
@@ -85,11 +114,11 @@ let keysWhOptReq = ['mode', 'scriptsHead', 'stylesHead', 'execJsHead', 'execJsPo
  * @param {Integer} [opt.port=8080] 輸入Hapi伺服器所在port，須為1~65535之整數(數字字串亦可)，給了而無效(含0、負數、小數、超過65535、Infinity、'0x10')時同步拋出Error('invalid opt.port: must be an integer from 1 to 65535')，未給或null取預設，預設8080
  * @param {String} [opt.apiName='api'] 輸入http API伺服器網址的api名稱，預設'api'
  * @param {String} [opt.host='localhost'] 輸入Hapi伺服器綁定之主機字串，預設'localhost'只接受本機連線，給予'0.0.0.0'等則對外開放，預設'localhost'
- * @param {Boolean|Object} [opt.cors=true] 輸入Hapi之routes.cors設定，true為允許任意來源之網頁跨域呼叫，false為不允許，亦可給予Hapi之cors設定物件，預設true
- * @param {Object} [opt.whOpt={}] 輸入伺服器端之繪圖設定物件(同WHc2png之whOpt)，可含executablePath、retry、timeout(單次出圖之允許時長毫秒，見WHc2png之whOpt.timeout)、writeError、fdErr等，request之白名單鍵會覆蓋同名鍵(timeout不在白名單，請求端給了會被忽略)，預設{}
- * @param {Boolean} [opt.debug=false] 輸入是否於apiName、host、cors、whOpt給了而無效(改用預設)時輸出警告布林值，須恰為true才生效，警告為固定詞彙(不含輸入值)，同一鍵每個行程只警告一次，預設false
+ * @param {Boolean|Object} [opt.cors=true] 輸入Hapi之routes.cors設定，true為允許任意來源之網頁跨域呼叫，false為不允許，亦可給予Hapi之cors設定物件(只允許特定來源時給{ origin: ['https://…'] })，給了而非布林、非非空物件，或其origin為undefined時同步拋出Error('invalid opt.cors: must be a boolean or a non-empty object')(如'false'、0、{}、來源字串或陣列)，未給或null取預設，預設true
+ * @param {Object} [opt.whOpt={}] 輸入伺服器端之繪圖設定物件(同WHc2png之whOpt)，須為一般物件，給了而非一般物件或其屬性無法讀取時同步拋出Error('invalid opt.whOpt: must be a readable object')，於起動時取一次副本，其後改寫所給之物件不影響服務，可含executablePath、retry、timeout(單次出圖之允許時長毫秒，見WHc2png之whOpt.timeout)、writeError、fdErr等，request之白名單鍵會覆蓋同名鍵(timeout不在白名單，請求端給了會被忽略)，預設{}
+ * @param {Boolean} [opt.debug=false] 輸入是否於apiName、host給了而無效(改用預設)時輸出警告布林值，須恰為true才生效，警告為固定詞彙(不含輸入值)，同一鍵每個行程只警告一次，預設false
  * @param {Function} [opt.funLog=null] 輸入警告之輸出函數，格式為(msg)=>{}，僅opt.debug為true時使用，未給則用console.warn，預設null
- * @returns {Promise} 回傳Promise，resolve為已啟動之Hapi server實例，可於需要時呼叫server.stop()關閉服務
+ * @returns {Promise} 回傳Promise，resolve為已啟動之Hapi server實例，可於需要時呼叫server.stop()關閉服務，reject為起動失敗之Error(固定訊息，不含輸入值)：Hapi不接受host或cors之內容時為'invalid opt.host or opt.cors: must be valid settings of a Hapi server'，不接受apiName組成之路徑時為'invalid opt.apiName: must be a valid Hapi route path'，監聽失敗時為'can not start server (code X)'並以err.code提供系統錯誤碼(如EADDRINUSE為埠被占用、ENOTFOUND為主機名無法解析)，無可辨識之錯誤碼時為'can not start server'
  * @example
  *
  * import WHc2pngServer from 'w-hc2png/src/WHc2pngServer.mjs'
@@ -115,17 +144,18 @@ function WHc2pngServer(opt) {
     //host, 預設只綁本機(帳本R13)
     let host = rd('host', 'localhost', isestr, 'a non-empty string', '\'localhost\'')
 
-    //cors, 預設允許跨域(維持既有行為), 可給false或Hapi之cors設定物件(帳本R14)
-    let cors = rd('cors', true, (v) => isbol(v) || iseobj(v), 'a boolean or a non-empty object', 'true')
+    //cors, 安全相關之鍵(帳本R14): 未給時允許跨域(維持既有行為), 可給false或Hapi之cors設定物件, 給了而無效即同步拋錯, 不改用最寬之預設
+    let cors = rd.strict('cors', true, isCors, 'a boolean or a non-empty object')
 
-    //whOptServer, 伺服器端之繪圖設定, 涉及路徑、行程、寫檔之設定只能由此提供(帳本R12)
-    let whOptServer = rd('whOpt', {}, iseobj, 'a non-empty object', '{}')
-
-    //kpPlotfun
-    let kpPlotfun = get(opt, 'kpPlotfun')
-    if (!iseobj(kpPlotfun)) {
-        kpPlotfun = {}
-    }
+    //whOptServer, 伺服器端之繪圖設定, 涉及路徑、行程、寫檔之設定只能由此提供(帳本R12); 給了而非可讀取之一般物件即同步拋錯(帳本R23), 於檢測當下取副本, 使檢測之值即使用之值
+    let whOptServer = {}
+    rd.strict('whOpt', {}, (v) => {
+        if (!isPlainObj(v)) {
+            return false
+        }
+        whOptServer = { ...v } //存取器拋錯時由rd.strict視為無效
+        return true
+    }, 'a readable object')
 
     //api
     let api = {
@@ -236,17 +266,28 @@ function WHc2pngServer(opt) {
 
     async function startServer() {
 
-        //server
-        let server = Hapi.server({
-            port,
-            host, //預設'localhost'只綁本機(帳本R13)
-            routes: {
-                cors, //預設true(帳本R14)
-            },
-        })
+        //server, Hapi拒收設定之訊息含整份設定, 改拋固定訊息(帳本R29); port已檢測, 可能不合者為host與cors之內容
+        let server = null
+        try {
+            server = Hapi.server({
+                port,
+                host, //預設'localhost'只綁本機(帳本R13)
+                routes: {
+                    cors, //預設true(帳本R14)
+                },
+            })
+        }
+        catch (err) {
+            throw new Error(MSG_SETTING)
+        }
 
-        //route api
-        server.route(api)
+        //route api, Hapi拒收路徑之訊息含apiName, 改拋固定訊息(帳本R29)
+        try {
+            server.route(api)
+        }
+        catch (err) {
+            throw new Error(MSG_PATH)
+        }
 
         //onPreStop, 服務停止前關閉alive模式之常駐瀏覽器, 釋放資源
         server.ext('onPreStop', async () => {
@@ -254,7 +295,12 @@ function WHc2pngServer(opt) {
         })
 
         //start
-        await server.start()
+        try {
+            await server.start()
+        }
+        catch (err) {
+            throw genStartError(err)
+        }
 
         console.log(`Server running at: ${server.info.uri}`)
 
@@ -282,7 +328,7 @@ export default WHc2pngServer
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 20 2026 17:48:12 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 23 2026 20:19:32 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

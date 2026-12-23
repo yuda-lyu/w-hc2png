@@ -2,6 +2,7 @@ import { createRequire } from 'module'
 import get from 'lodash-es/get.js'
 import isenum from 'wsemi/src/isenum.mjs'
 import iseobj from 'wsemi/src/iseobj.mjs'
+import isPlainObj from 'wsemi/src/isPlainObj.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
 import isarr from 'wsemi/src/isarr.mjs'
 import fsReadText from 'wsemi/src/fsReadText.mjs'
@@ -34,6 +35,14 @@ let codesHighcharts = null
 let MSG_HC = 'can not read highcharts'
 
 
+//MSG_WHOPT, whOpt給了而非可讀取之一般物件之固定訊息(帳本R27)
+let MSG_WHOPT = 'invalid whOpt: must be a readable object'
+
+
+//MSG_OPT, opt非物件且非非空字串之固定訊息(帳本R28)
+let MSG_OPT = 'invalid opt: must be an object or a non-empty string of JavaScript code'
+
+
 //getCodesHighcharts, 取得highcharts程式碼, 解析或讀取失敗時拋錯(訊息為MSG_HC; 不快取失敗結果, 下次呼叫重讀)
 let getCodesHighcharts = () => {
     if (codesHighcharts === null) {
@@ -45,7 +54,7 @@ let getCodesHighcharts = () => {
 }
 
 
-//尺寸之上限(帳本R20, 依實測訂定): width、height至多20000, scale至多10, 輸出像素總量(width×scale)×(height×scale)至多64000000(8000×8000)
+//尺寸之範圍(帳本R20, 上限依實測訂定): width、height為1至20000, scale大於0且至多10, 輸出像素總量(width×scale)×(height×scale)至多64000000(8000×8000)
 let WIDTH_DEF = 700
 let HEIGHT_DEF = 400
 let SCALE_DEF = 3
@@ -55,9 +64,9 @@ let SCALE_MAX = 10
 let PIXELS_MAX = 64000000
 
 
-//toSize, 尺寸參數之取值(帳本R20, dspec K2、K3): 有效數字(含數字字串)且大於0、不超過上限者轉為數值, 未給或給了而無效(含超過上限)取預設
-let toSize = (v, def, max) => {
-    return isenum(v, { gt: 0, max }) ? Number(v) : def
+//toSize, 尺寸參數之取值(帳本R20, dspec K2、K3): 有效數字(含數字字串)且在範圍range(isenum之min、max、gt)內者轉為數值, 未給或給了而無效(含超出範圍)取預設
+let toSize = (v, def, range) => {
+    return isenum(v, range) ? Number(v) : def
 }
 
 
@@ -85,11 +94,11 @@ let toJsList = (v) => {
  * 注入網頁之Highcharts程式碼取自本套件相依之highcharts(以本模組所在位置解析，不受工作目錄影響)，於第一次呼叫時讀取並快取
  *
  * @class
- * @param {Number} [width=700] 輸入圖片原始寬度數字，單位px，須大於0且至多20000(數字字串亦可)，未給或給了而無效(非有效數字、不大於0、超過上限)時取預設，預設700
- * @param {Number} [height=400] 輸入圖片原始高度數字，單位px，須大於0且至多20000(數字字串亦可)，未給或給了而無效(非有效數字、不大於0、超過上限)時取預設，預設400
+ * @param {Number} [width=700] 輸入圖片原始寬度數字，單位px，須為1至20000(數字字串亦可)，未給或給了而無效(非有效數字、小於1、超過上限)時取預設，預設700
+ * @param {Number} [height=400] 輸入圖片原始高度數字，單位px，須為1至20000(數字字串亦可)，未給或給了而無效(非有效數字、小於1、超過上限)時取預設，預設400
  * @param {Number} [scale=3] 輸入欲將圖片放大比例數字，須大於0且至多10(數字字串亦可)，未給或給了而無效(非有效數字、不大於0、超過上限)時取預設，預設3；各自取值後，若輸出像素總量(width×scale)×(height×scale)超過64000000(如8000×8000)，則三者皆取預設(輸出2100×1200)
- * @param {Object|String} [opt={}] 輸入Highcharts設定物件或字串，可給予iife執行程式碼直接回傳Highcharts設定物件，給予字串時為於網頁內執行之程式碼，須自行宣告opt且不得含字面之「&lt;/script&gt;」，預設{}
- * @param {Object} [whOpt={}] 輸入設定物件，預設{}
+ * @param {Object|String} [opt={}] 輸入Highcharts設定物件或字串，可給予iife執行程式碼直接回傳Highcharts設定物件，給予字串時為於網頁內執行之程式碼，須自行宣告opt且不得含字面之「&lt;/script&gt;」，空物件為有效(以Highcharts之預設繪製無數據之圖)，給了而非物件亦非非空字串(null、空字串、數字、陣列等)即reject，預設{}
+ * @param {Object} [whOpt={}] 輸入設定物件，須為一般物件，給了而非一般物件(字串、陣列、數字、類別實例、只有繼承鍵者等)或其屬性無法讀取即reject，未給或null取預設，不改寫所給之物件，預設{}
  * @param {String} [whOpt.mode='single'] 輸入瀏覽器使用模式字串，'single'代表每次呼叫啟閉瀏覽器，'alive'代表常駐瀏覽器供同行程重用，預設'single'
  * @param {String} [whOpt.executablePath=''] 輸入瀏覽器執行檔路徑字串，未給則使用w-html2png自帶之免安裝chrome(只支援Windows，首次使用時經w-html2png之ensureBins下載並校驗，快取於w-html2png套件根之bin-cache，與工作目錄無關，亦可預先呼叫WHtml2png.ensureBins取得，見w-html2png說明)；注意alive模式之常駐瀏覽器由同行程第一次呼叫決定執行檔，欲切換須先呼叫WHc2png.close()，預設''
  * @param {Array} [whOpt.stylesHead=[]] 輸入引用css程式碼網址陣列，預設[]
@@ -102,7 +111,7 @@ let toJsList = (v) => {
  * @param {Boolean} [whOpt.writeError=false] 輸入是否輸出錯誤訊息至檔案布林值，預設false
  * @param {String} [whOpt.fdHtml='./_convertTemp'] 輸入臨時儲存繪圖用html檔之資料夾位置字串，僅給予whOpt.funGetUrl時才產生html暫存檔，預設'./_convertTemp'
  * @param {String} [whOpt.fdErr='./_convertTemp'] 輸入臨時儲存錯誤檔之資料夾位置字串，預設'./_convertTemp'
- * @returns {Promise} 回傳Promise，resolve為回傳base64圖片，reject為錯誤訊息(本套件之訊息為固定字串，不含輸入值：opt非物件非字串時為'opt is not an effective object or string'，讀取本套件相依之highcharts失敗時為'can not read highcharts'；其餘來自w-html2png)
+ * @returns {Promise} 回傳Promise，resolve為回傳base64圖片，reject為錯誤訊息(本套件之訊息為固定字串，不含輸入值：whOpt給了而非可讀取之一般物件時為'invalid whOpt: must be a readable object'(先於其他檢查)，opt給了而非物件亦非非空字串時為'invalid opt: must be an object or a non-empty string of JavaScript code'，讀取本套件相依之highcharts失敗時為'can not read highcharts'；其餘來自w-html2png)
  * @example
  *
  * function genPlotHtml(fp, b64) {
@@ -234,13 +243,26 @@ let toJsList = (v) => {
 async function WHc2png(width = 700, height = 400, scale = 3, opt = {}, whOpt = {}) {
     // console.log('WHc2png', width, height, scale, opt, whOpt)
 
-    //淺拷貝whOpt, 避免後續擴充execJsHead與execJsPost時改寫呼叫端物件, 導致重用同一whOpt時繪圖碼逐次疊加
-    whOpt = { ...whOpt }
+    //whOpt, 未給(undefined、null)視為{}; 給了而非一般物件者拒絕(帳本R27): 若照舊展開, 字串、陣列、類別實例等會變成一般物件, 使w-html2png對executablePath、fdHtml、fdErr之嚴格檢查不生效
+    if (whOpt === null) {
+        whOpt = {}
+    }
+    if (!isPlainObj(whOpt)) {
+        return Promise.reject(MSG_WHOPT)
+    }
 
-    //width, height, scale, 未給或給了而無效(含超過上限)取預設, 不reject(帳本R20)
-    width = toSize(width, WIDTH_DEF, WIDTH_MAX)
-    height = toSize(height, HEIGHT_DEF, HEIGHT_MAX)
-    scale = toSize(scale, SCALE_DEF, SCALE_MAX)
+    //淺拷貝whOpt, 避免後續擴充execJsHead與execJsPost時改寫呼叫端物件, 導致重用同一whOpt時繪圖碼逐次疊加; 屬性讀取拋錯(存取器、Proxy)者同樣拒絕, 不帶原錯誤
+    try {
+        whOpt = { ...whOpt }
+    }
+    catch (err) {
+        return Promise.reject(MSG_WHOPT)
+    }
+
+    //width, height, scale, 未給或給了而無效(含超出範圍)取預設, 不reject(帳本R20)
+    width = toSize(width, WIDTH_DEF, { min: 1, max: WIDTH_MAX })
+    height = toSize(height, HEIGHT_DEF, { min: 1, max: HEIGHT_MAX })
+    scale = toSize(scale, SCALE_DEF, { gt: 0, max: SCALE_MAX })
 
     //輸出像素總量超過上限時三者皆取預設(帳本R20)
     if ((width * scale) * (height * scale) > PIXELS_MAX) {
@@ -249,9 +271,12 @@ async function WHc2png(width = 700, height = 400, scale = 3, opt = {}, whOpt = {
         scale = SCALE_DEF
     }
 
-    //opt
-    if (!iseobj(opt) && !isestr(opt)) {
-        return Promise.reject('opt is not an effective object or string')
+    //opt, 未給(undefined、null)視為{}; 一般物件(含空物件)、有自有鍵之其他物件(類別實例等)或非空字串(帳本R28); 無自有鍵之非一般物件(如只有繼承鍵者)仍拒絕, 不靜默繪成空圖
+    if (opt === null) {
+        opt = {}
+    }
+    if (!isPlainObj(opt) && !iseobj(opt) && !isestr(opt)) {
+        return Promise.reject(MSG_OPT)
     }
 
     //execJsHead, highcharts程式碼(首次呼叫時讀取並快取)

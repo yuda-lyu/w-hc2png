@@ -184,7 +184,7 @@ let opt = {
     port: 9020,
     apiName: 'api',
     // host: 'localhost', //default 'localhost' (loopback only); use '0.0.0.0' to accept remote connections
-    // cors: true, //default true (any web page may call the API cross-origin); set false or a Hapi cors object to restrict
+    // cors: true, //default true (any web page may call the API cross-origin); set false or a Hapi cors object such as { origin: ['https://example.com'] } to restrict; a given but invalid value throws
     // whOpt: { executablePath: '...', retry: 3, timeout: 30000, writeError: false, fdErr: './_convertTemp' }, //server-side drawing options
 }
 WHc2pngServer(opt)
@@ -243,7 +243,7 @@ plus ignoredWhOpt: [...] when the request whOpt contains keys that are not accep
 #### Server security notes:
 - The server binds to `localhost` by default. Exposing it (`host: '0.0.0.0'`) is only recommended behind a gateway/reverse proxy that restricts who can call it.
 - `opt` given as a string, and `whOpt.execJsHead` / `whOpt.execJsPost`, are JavaScript executed in a Chrome launched with `--no-sandbox`. This is inherent to the feature: anyone who can call the API can run arbitrary JavaScript in that browser.
-- `cors` defaults to `true`, so any web page opened by a user on the same machine/network can call the API from the browser. Set `cors: false` (or a Hapi cors object with specific origins) when cross-origin calls are not needed.
+- `cors` defaults to `true`, so any web page opened by a user on the same machine/network can call the API from the browser. Set `cors: false` when cross-origin calls are not needed, or a Hapi cors object that lists the allowed origins, for example `cors: { origin: ['https://example.com'] }`. A given but invalid `cors` (for example `'false'`, `0`, `{}`, an origin given as a string or an array, or `{ origin: undefined }`) throws synchronously and the server does not start. An object without an `origin` key, such as `{ credentials: true }`, is passed to Hapi, whose default origin is any origin.
 - From the request, `whOpt` only accepts `mode`, `scriptsHead`, `stylesHead`, `execJsHead`, `execJsPost`. Settings that involve paths, processes or file writes (such as `executablePath`, `modeHeadless`, `retry`, `timeout`, `writeError`, `fdHtml`, `fdErr`) are ignored and listed in the response field `ignoredWhOpt`; provide them on the server side via `WHc2pngServer({ whOpt })`. `timeout` is ignored from the request because an attempt that times out may close (or force-kill) the resident browser shared by all requests, failing the concurrent ones; the server-side `whOpt.timeout` cannot be lengthened or shortened by a request.
 
 ## 用法
@@ -271,6 +271,25 @@ test()
 ```
 
 ## Breaking changes
+
+### Versions after 1.1.85: `cors`, `whOpt`, `opt` and server start errors
+
+To find the code to check before upgrading, search your project for the settings below, for example `git grep -nE "cors|whOpt|WHc2pngServer|not an effective object"`.
+
+- **`WHc2pngServer` `opt.cors`**: a given but invalid value now throws synchronously `Error('invalid opt.cors: must be a boolean or a non-empty object')`. Previously it was replaced by `true`, which allows any origin, so an attempt to restrict access could silently open it. `undefined` and `null` still use `true`; `true`, `false` and a non-empty Hapi cors object work as before. Common mistakes that now throw:
+
+| Given `cors` | Correct form |
+|---|---|
+| `'false'`, `0`, `''` | `false` |
+| `'https://example.com'` | `{ origin: ['https://example.com'] }` |
+| `['https://example.com']` | `{ origin: ['https://example.com'] }` |
+| `{}`, `{ origin: undefined }` (for example an allow list that was not loaded) | `{ origin: ['https://example.com'] }`, or `true` when any origin is intended |
+
+- **`WHc2pngServer` `opt.whOpt`**: a given value that is not a plain object (string, array, number, class instance, ...) now throws synchronously `Error('invalid opt.whOpt: must be a readable object')`. Previously the whole setting, including `executablePath`, `timeout` and `fdErr`, was silently dropped, or a class instance was accepted. `{}` is valid. The object is copied when the server starts; changing it afterwards has no effect on the running server.
+- **`WHc2png` `whOpt`**: a given value that is not a plain object now rejects with the string `'invalid whOpt: must be a readable object'`. Previously it was spread into a plain object, so a string or an array was ignored and a class instance bypassed the checks of `w-html2png`. `undefined`, `null`, `{}` and objects without a prototype are accepted.
+- **`WHc2png` `opt`**: an empty object `{}` (the documented default) is now accepted and draws a chart without data; `null` is treated as not given and takes the same default (previously rejected). Other invalid values still reject, and the message changed from `'opt is not an effective object or string'` to `'invalid opt: must be an object or a non-empty string of JavaScript code'`. The server replies with the same message in `err`.
+- **`width`, `height`**: the minimum is now 1. A value between 0 and 1 takes the default (700, 400); previously it was drawn with a rounded size or rejected with `'width <= 0'`. `scale` is unchanged (greater than 0).
+- **Server start errors**: the returned promise now rejects with a fixed message that does not contain the given settings: `'invalid opt.host or opt.cors: must be valid settings of a Hapi server'`, `'invalid opt.apiName: must be a valid Hapi route path'`, or `'can not start server (code X)'` with the system error code in `err.code` (for example `EADDRINUSE`, `ENOTFOUND`). Previously the original error of Hapi or Node was passed on. Code that reads `err.code` keeps working; code that matches the original message, or reads `err.address` or `err.port`, needs to change.
 
 ### Input checks: size limits, server port and options
 
