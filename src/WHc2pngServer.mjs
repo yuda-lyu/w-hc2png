@@ -26,6 +26,19 @@ let MSG_SETTING = 'invalid opt.host or opt.cors: must be valid settings of a Hap
 let MSG_PATH = 'invalid opt.apiName: must be a valid Hapi route path'
 
 
+//MSG_REQ_PATH, 請求目標不含路徑時回應之固定訊息(帳本R30, V20: 不帶輸入值)
+let MSG_REQ_PATH = 'invalid request path: must be a non-empty string'
+
+
+//extNoPath, onRequest擴充(帳本R30): 請求目標不含路徑者(path為空字串)於查路由之前即回400, 其餘一律放行
+let extNoPath = (req, res) => {
+    if (isestr(req.path)) {
+        return res.continue
+    }
+    return res.response({ err: MSG_REQ_PATH }).code(400).takeover()
+}
+
+
 //genStartError, 監聽失敗(埠被占用、主機名無法解析等)之固定錯誤(帳本R29): Node之訊息含主機、位址與埠, 只取允許集合內之系統錯誤碼, 附於訊息與code
 let genStartError = (err) => {
     let code = getDiagBriefErr(err).errCode
@@ -60,7 +73,8 @@ let isCors = (v) => {
  * 屬功能固有，故服務預設只綁本機(opt.host='localhost')，對外提供時應置於閘道之後並限制來源
  *
  * 請求之width、height、scale原樣轉給WHc2png，未給、null或無效(含超過上限)時以WHc2png之預設出圖(見WHc2png之width、height、scale)；
- * 請求之whOpt為無法解析之JSON5字串時回應err為'invalid whOpt: must be a valid JSON5 text'；回應之err只含錯誤訊息(不帶'Error: '等前綴)
+ * 請求之whOpt為無法解析之JSON5字串時回應err為'invalid whOpt: must be a valid JSON5 text'；回應之err只含錯誤訊息(不帶'Error: '等前綴)；
+ * 請求目標不含路徑者回400，回應err為'invalid request path: must be a non-empty string'
  *
  * @class
  * @param {Object} [opt={}] 輸入設定物件，須為一般物件(只讀其自有屬性)，給了而非一般物件(字串、陣列、數字、類別實例等)時同步拋出Error('invalid opt: must be a readable object')，預設{}
@@ -241,6 +255,9 @@ function WHc2pngServer(opt) {
         catch (err) {
             throw new Error(MSG_PATH)
         }
+
+        //onRequest, 查路由之前擋下不含路徑之請求目標(帳本R30)
+        server.ext('onRequest', extNoPath)
 
         //onPreStop, 服務停止前關閉alive模式之常駐瀏覽器, 釋放資源
         server.ext('onPreStop', async () => {

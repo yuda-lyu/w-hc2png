@@ -290,6 +290,7 @@ To find the code to check before upgrading, search your project for the settings
 - **`WHc2png` `opt`**: an empty object `{}` (the documented default) is now accepted and draws a chart without data; `null` is treated as not given and takes the same default (previously rejected). Other invalid values still reject, and the message changed from `'opt is not an effective object or string'` to `'invalid opt: must be an object or a non-empty string of JavaScript code'`. The server replies with the same message in `err`.
 - **`width`, `height`**: the minimum is now 1. A value between 0 and 1 takes the default (700, 400); previously it was drawn with a rounded size or rejected with `'width <= 0'`. `scale` is unchanged (greater than 0).
 - **Server start errors**: the returned promise now rejects with a fixed message that does not contain the given settings: `'invalid opt.host or opt.cors: must be valid settings of a Hapi server'`, `'invalid opt.apiName: must be a valid Hapi route path'`, or `'can not start server (code X)'` with the system error code in `err.code` (for example `EADDRINUSE`, `ENOTFOUND`). Previously the original error of Hapi or Node was passed on. Code that reads `err.code` keeps working; code that matches the original message, or reads `err.address` or `err.port`, needs to change.
+- **Request target without a path** (after 1.1.86): the server replies with status 400 and `{ err: 'invalid request path: must be a non-empty string' }`. Requests whose target has a path are not affected.
 
 ### Input checks: size limits, server port and options
 

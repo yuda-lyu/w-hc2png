@@ -1,4 +1,4 @@
-# 規則帳本:輸入參數之檢測(R20–R29)
+# 規則帳本:輸入參數之檢測(R20–R30)
 
 本檔為 `rulebook.md` 之分檔(2026-12-11,主控排程第 1056 項起),載輸入參數之檢測類規則;各檔之索引見 `rulebook.md`〈分檔索引〉,判準用語同 `rulebook.md` §0(已套/未套/刻意不套)。
 
@@ -53,27 +53,27 @@
 - `cors`(2026-12-23,主控排程第 1499 項):安全相關,嚴格讀取,見 R14。
 - `whOpt`(同上):伺服器端之 `executablePath`、`fdErr`、`timeout` 由此提供,整組失效而服務照常啟動不易察覺,故嚴格:以 `rd.strict('whOpt', {}, …, 'a readable object')` 讀取,給了而非一般物件(`isPlainObj`)或其屬性讀取拋錯即同步拋 `Error('invalid opt.whOpt: must be a readable object')`;`{}` 與無原型物件有效。判定當下取一次副本(檢測之值即使用之值),啟動後改寫所給之物件不影響服務。
 - 破壞性:修前之埠 0 與負數會聽隨機埠、`'0x10'` 被讀為 16、超過 65535 者於起動時非同步失敗、非一般物件之 opt 照常以 8080 起動、繼承之鍵會被讀取;今皆改為同步拋錯或不讀(§4)。埠 0 依 `use: 'port'` 拒收,是否改收 0(`{ min: 0, max: 65535 }`)列待主控裁示。
-- 站點:`src/WHc2pngServer.mjs:88-111`。
+- 站點:`src/WHc2pngServer.mjs:102-125`。
 - 寬鬆鍵之警告:`opt.debug === true` 時,`apiName`、`host` 給了而無效即經 `opt.funLog`(未給則 `console.warn`)輸出固定詞彙 `'[w-hc2png WHc2pngServer] invalid opt.<鍵>: must be <描述>, using default <預設>'`(不含輸入值,同一鍵每個行程一次;getOptReader 之既有機制,JSDoc 已載)。
 - 測試:`test/api-WHc2pngServerOpt.test.mjs`(17 種無效埠同步拋錯、有效之數字與數字字串照用、未給取 8080〔8080 被占用時略過並註明〕、非一般物件之 opt 同步拋錯、自訂原型之 opt 同步拋錯、`Object.prototype` 上之 `whOpt` 不被讀取、`apiName` 之給定值為路由而 `/api` 為 404、`opt.debug` 時兩鍵之警告逐字);`test/api-WHc2pngServerStart.test.mjs`(`opt.whOpt` 之無效形狀逐一同步拋錯且埠未被監聽、`{}` 於 `debug` 時不警告、啟動後改寫所給之物件不影響服務)。
 
 ### R24 Server 請求未帶或帶了無效之尺寸:以 WHc2png 之預設出圖
 
 - 規則:請求之 `width`、`height`、`scale` 原樣轉給 WHc2png(不另給 `null` 等預設),未給、`null` 或無效者由 WHc2png 取其預設(R20);預設之單一來源為 WHc2png。
-- 站點:`src/WHc2pngServer.mjs:139-142`、`:182`。
+- 站點:`src/WHc2pngServer.mjs:153-156`、`:196`。
 - 測試:`test/api-WHc2pngServerOpt.test.mjs`(有效之數字與數字字串、省略、`null`、`'x'`、1e9、scale 11)。
 
 ### R25 Server 之錯誤回應與 log:固定訊息、只取訊息
 
 - 規則:請求之 `whOpt` 為無法解析之 JSON5 字串時拋 `Error('invalid whOpt: must be a valid JSON5 text')`(不含輸入片段);`catch` 以 `getErrorMessage` 取訊息(不帶 `'Error: '` 等前綴),回應 `{ err: 訊息 }`,console 只輸出 `'w-hc2png catch'` 與經 `maskDiagCtrl` 之訊息(不輸出錯誤物件,堆疊含本機路徑)。字串之 reject(如 `'invalid opt: must be an object or a non-empty string of JavaScript code'`)原樣為訊息。只有**非空字串**交 JSON5 解析(`isestr`);空字串 `''` 與其他非物件之 `whOpt` 同依 K3 視為未給(`{}`),照常出圖,與修前相同(2026-12-11 外審提出,判定不改)。
-- 站點:`src/WHc2pngServer.mjs:147-155`、`:202-211`。
+- 站點:`src/WHc2pngServer.mjs:161-169`、`:216-225`。
 - 測試:`test/api-WHc2pngServerOpt.test.mjs`(JSON5 固定訊息、log 不含輸入與本機路徑與堆疊;可解析之 JSON5 字串照常解析〔被忽略之鍵列於 `ignoredWhOpt`〕;字串 reject 原樣為 err 與 log)。
 - 已知限制:來自 w-html2png 之 reject 訊息原樣轉回(其訊息由 w-html2png 負責,見 `sgud/feedback/feedback.md`)。
 
 ### R26 Server 被忽略之請求鍵:log 前去控制字元
 
 - 規則:請求 `whOpt` 被忽略之鍵名(R12)於 console 輸出前逐一經 `maskDiagCtrl`(控制字元與格式字元改為 `?`);回應之 `ignoredWhOpt` 照列原鍵名(契約不變)。
-- 站點:`src/WHc2pngServer.mjs:172-174`。
+- 站點:`src/WHc2pngServer.mjs:186-188`。
 - 測試:`test/api-WHc2pngServerOpt.test.mjs`(鍵名含 `\r\n` 與 U+202E 時 log 為 `a??b, c?d`,回應照列原鍵名)。
 
 ### R27 WHc2png 之 `whOpt` 本身:給了而非可讀取之一般物件即 reject(2026-12-23,主控排程第 1499 項)
@@ -95,8 +95,17 @@
 
 - 規則:啟動分三段,各自攔截並改拋固定訊息之 `Error`(皆為回傳之 Promise reject,維持非同步):①`Hapi.server()` 拒收設定(`host` 之格式或 `cors` 之內容不合;原訊息含整份設定)→ `'invalid opt.host or opt.cors: must be valid settings of a Hapi server'`;②`server.route()` 拒收路徑(原訊息含 `apiName`)→ `'invalid opt.apiName: must be a valid Hapi route path'`;③`server.start()` 失敗(原訊息含主機、位址與埠)→ `'can not start server (code X)'` 並附 `err.code`,`X` 取自 `getDiagBriefErr(err).errCode`(只回允許集合內之系統錯誤碼,如 `EADDRINUSE`、`ENOTFOUND`),無可辨識者為 `'can not start server'` 且不附 `code`。
 - 新錯誤不帶 `cause`、`address`、`port`、`hostname` 等原錯誤之欄位。
-- 站點:`src/WHc2pngServer.mjs:24-36`、`:222-256`。
+- 站點:`src/WHc2pngServer.mjs:24-26`、`:42-49`、`:236-257`、`:267-273`。
 - 測試:`test/api-WHc2pngServerStart.test.mjs`(host 與 cors 之內容不合、apiName 不合、埠被占用、以替身 `dns.lookup` 造成之 `ENOTFOUND` 與允許集合外之錯誤碼)。
+
+### R30 Server 之請求目標不含路徑:查路由之前回 400(2026-12-24)
+
+- 規則:請求目標不含路徑(`request.path` 為空字串)者,由 `onRequest` 擴充 `extNoPath` 於 Hapi 查路由之前回狀態碼 400,本體 `{ err: 'invalid request path: must be a non-empty string' }`(形狀同 R25 之錯誤回應;訊息固定,不含輸入值);不分方法、有無本體。以 `isestr(req.path)` 判定,成立者一律放行(`continue`),故含路徑之目標(含絕對形式)照常查路由,無法解析之目標仍由 Hapi 回其 400。
+- 每一處建立伺服器者皆須註冊,且不依任何 `opt` 之值決定是否註冊。本套件只有一處,不收使用端之伺服器。
+- 站點:`src/WHc2pngServer.mjs:29-39`(訊息與 `extNoPath`)、`:259-260`(註冊)。
+- 盤點:Grep `Hapi\.server\(` 於 `src/`(1 筆)與 Grep `server\.ext\('onRequest', extNoPath\)` 於 `src/`(1 筆),兩者筆數須相同。
+- 測試:`test/api-WHc2pngServerPath.test.mjs`(GET、HEAD、POST、PUT、OPTIONS × 有無查詢字串,各斷言狀態碼、內容類型、長度與本體,並斷言其後之正常請求由同一伺服器照常受理;帶本體者;對照:含路徑、http 網址無路徑、無法解析之目標其回應不變)。
+- 變異(2026-12-24,於副本手寫 10 項,全數被擊殺,不變異之對照組 18 passing):改用改前之 `src`、不註冊、恆放行、改於查路由之後註冊、狀態碼改 200、不 `takeover`、改以「非 `/` 起首」判定、恆拒、改訊息、回顯輸入。
 
 ### 同類站點全集(2026-12-11,主控排程第 1056 項;2026-12-23 依第 1499、1078 項更新)
 
@@ -105,7 +114,7 @@
 | 入口 | 鍵 | 處置 | 理由 |
 |---|---|---|---|
 | WHc2png | `width`、`height`、`scale` | 已改(R20) | — |
-| WHc2png | `opt` | 已改(R28,第 1078 項②) | `{}` 有效;`null` 仍 reject(與 K2 之「`null` 取預設」不同,未裁,列 state.md) |
+| WHc2png | `opt` | 已改(R28,第 1078 項②) | `{}` 有效;`null` 視為未給,取預設 `{}`(R28) |
 | WHc2png | `whOpt` 本身 | 已改(R27,第 1499 項) | 原「效果等同未給而不改」之判斷未考慮類別實例(屬性照用)與 w-html2png 之嚴格鍵 |
 | WHc2png | `whOpt.execJsHead`、`execJsPost` | 已改(R21) | WHc2png 須與自身之程式碼合併,屬本套件之取值 |
 | WHc2png | `whOpt` 之其餘鍵(`mode`、`executablePath`、`stylesHead`、`scriptsHead`、`retry`、`timeout`、`onTrace`、`writeError`、`fdHtml`、`fdErr` 等) | 不改 | 整包轉傳 w-html2png 由其檢測(R18,單一擁有者);w-html2png 之問題記於 feedback |
@@ -115,6 +124,7 @@
 | Server | `cors` | 已改(嚴格,R14,第 1499 項) | 物件內容由 Hapi 驗證,不合時以固定訊息 reject(R29) |
 | Server | `whOpt` | 已改(嚴格並取副本,R23,第 1499 項;只讀自有屬性) | — |
 | Server | `kpPlotfun` | 已刪(第 1078 項④) | 死碼:唯一使用處(請求之 `plotFun`)已於 2022-04-20 之提交移除,其後只讀不用;給了亦不讀取、不影響啟動(`api-WHc2pngServerStart` 釘住) |
+| 請求 | 請求目標之路徑 | 已改(R30,2026-12-24) | — |
 | 請求 | `width`、`height`、`scale` | 已改(R24) | — |
 | 請求 | `opt` | 不改 | 由 WHc2png 檢測(固定訊息) |
 | 請求 | `whOpt`(字串) | 已改(R25) | — |

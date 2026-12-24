@@ -1,9 +1,10 @@
 # 狀態(現況)
 
-本檔只記現況,不寫過程(過程見 `sgud/exp/experience.md`);規則見 `sgud/rule/rulebook.md`。最近更新:2026-12-23(hc1499)。
+本檔只記現況,不寫過程(過程見 `sgud/exp/experience.md`);規則見 `sgud/rule/rulebook.md`。最近更新:2026-12-24(R30)。
 
 ## 最近一次驗證
 
+- 2026-12-24(R30,晚於 1.1.86),Windows,Node v26.15.1,`wsemi` 1.9.125、`@hapi/hapi` 21.4.14:只跑受影響之 `test/api-WHc2pngServerPath.test.mjs`,**18 passing**;手寫變異 10 項全數被擊殺;發布前全套通過。前一次全套之結果見下列各條。
 - hc1499(2026-12-23,主控排程第 1499 項與第 1078 項),Windows,Node v26.15.1。相依:`wsemi` 1.9.123、`w-html2png` 1.0.132、`w-package-tools` 1.1.41、`@hapi/hapi` 21.4.14(`package.json` 之 `version` 1.1.85 未動)。
 - 全套 `npm test`(平行):**133 passing**、0 failing、0 pending。新增 `test/unit-WHc2pngInput.test.mjs`(9 案)、`test/api-WHc2pngServerStart.test.mjs`(11 案),`unit-WHc2pngOpt` 13 → 16 案、`api-WHc2pngServerOpt` 14 → 15 案。
 - 變異(mutcheck,改動行全部):104 個,103 個被擊殺、1 個等價(M080);摘要與處置見帳本 `rulebook_input.md`〈變異〉。
@@ -17,7 +18,7 @@
 | `WHc2png`(src/dist)Highcharts 轉 png,single/alive 模式 | 完成;只支援 Windows(自帶 Chrome),非 Windows 須明給 `whOpt.executablePath`,出圖案例以 skip 呈現 | R1、R4、R5、R6、R9、R10 | `unit-WHc2png`、`unit-dist`、`unit-hcResolve` |
 | 注入防護(`</script>`、`$`) | 完成 | R7、R8 | `unit-inject` |
 | 建置(`toolg/gDistRollup.mjs`、`toolg/cleanFolder.mjs`,依 dspec〈自有套件之發布與建置腳本〉標準寫法) | 完成;測試以副本並指定 cwd 執行 toolg 腳本(`test/tools/buildCopy.mjs`) | R1、R2、R3、R5 | `unit-buildScript`、`unit-dist`、`unit-hcResolve` |
-| `WHc2pngServer`(白名單 whOpt、只綁本機、cors 可設) | 完成;請求端 `whOpt.timeout` 不在白名單(被忽略並列入 `ignoredWhOpt`),只能由伺服器端 `opt.whOpt.timeout` 提供;`cors` 給了而無效(含 `{}`、`{ origin: undefined }`)同步拋錯而不啟動;啟動失敗以固定訊息 reject(系統錯誤碼於 `err.code`) | R12–R15、R18、R29 | `api-WHc2pngServer`、`api-WHc2pngServerSecurity`、`api-WHc2pngServerStart` |
+| `WHc2pngServer`(白名單 whOpt、只綁本機、cors 可設) | 完成;請求端 `whOpt.timeout` 不在白名單(被忽略並列入 `ignoredWhOpt`),只能由伺服器端 `opt.whOpt.timeout` 提供;`cors` 給了而無效(含 `{}`、`{ origin: undefined }`)同步拋錯而不啟動;啟動失敗以固定訊息 reject(系統錯誤碼於 `err.code`);請求目標不含路徑者於查路由之前回 400 與固定訊息 | R12–R15、R18、R29、R30 | `api-WHc2pngServer`、`api-WHc2pngServerSecurity`、`api-WHc2pngServerStart`、`api-WHc2pngServerPath` |
 | `whOpt.timeout`(單次出圖允許時長)、`whOpt.onTrace`(觀察回調):整包轉傳至 w-html2png,語意以其說明為準;JSDoc/README 已列 | 完成;未給時行為不變(不加預設時限) | R18 | `unit-whOptTimeout`、`api-WHc2pngServerSecurity` |
 | 對 w-html2png 只走公開入口(取 chrome.exe 路徑經 `ensureBins`) | 完成 | R17 | `unit-publicEntry`(+ `test/tools/chromeExe.mjs`) |
 | 輸入參數之檢測:`width`/`height` 以 `isenum({min:1,max})`、`scale` 以 `isenum({gt:0,max})` 轉數值、未給或無效或超出範圍取預設 700/400/3(上限 20000/20000/10,總像素逾 64,000,000 則三者皆取預設);`opt` 收一般物件(含 `{}`)、有自有鍵之物件或非空字串,`whOpt` 收一般物件,其餘 reject 固定字串;`execJsHead`/`execJsPost` 字串→`[s]`、陣列原樣、其他不給;讀 highcharts 經 `fsReadText`+`chkFsResult`;Server `port`、`cors`、`whOpt` 嚴格(無效同步拋固定訊息;`whOpt` 於啟動時取副本)、`apiName`/`host` 經 `getOptReader` 寬鬆讀取、opt 非純物件同步拋;請求未帶或無效尺寸取 WHc2png 之預設(單一來源);JSON5 解析失敗與錯誤訊息固定且不帶值(`getErrorMessage`、`maskDiagCtrl`) | 完成(Breaking,見 README〈Breaking changes〉) | R14、R20–R29(`rulebook_input.md`) | `unit-WHc2pngOpt`、`unit-WHc2pngInput`、`api-WHc2pngServerOpt`、`api-WHc2pngServerStart`、`api-WHc2pngServerSecurity` |
