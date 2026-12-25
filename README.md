@@ -23,7 +23,7 @@ A package for Highcharts to png by chromium.
 | 名稱 | 參數 | 說明 |
 | --- | --- | --- |
 | WHc2png | [width], [height], [scale], [opt], [whOpt], [whOpt.mode], [whOpt.executablePath], [whOpt.stylesHead], [whOpt.scriptsHead], [whOpt.execJsHead], [whOpt.execJsPost], [whOpt.retry], [whOpt.timeout], [whOpt.onTrace], [whOpt.writeError], [whOpt.fdHtml], [whOpt.fdErr] | 開啟瀏覽器依照Highcharts設定檔(含數據)繪圖並儲存成png |
-| WHc2pngServer | [opt], [opt.port], [opt.apiName], [opt.host], [opt.cors], [opt.whOpt], [opt.debug], [opt.funLog] | 提供Highcharts設定檔(含數據)轉png圖服務 |
+| WHc2pngServer | [opt], [opt.port], [opt.apiName], [opt.host], [opt.token], [opt.verify], [opt.checkTimeoutMs], [opt.allowedOrigins], [opt.allowedHosts], [opt.cors], [opt.maxBytes], [opt.maxConcurrent], [opt.maxQueue], [opt.queueTimeoutMs], [opt.whOpt], [opt.whOpt.timeout], [opt.debug], [opt.logDetail], [opt.funLog] | 提供Highcharts設定檔(含數據)轉png圖服務 |
 
 <!-- wpt:api:end -->
 
@@ -180,18 +180,29 @@ let b64 = await WHc2png(500, 400, 3, opt, { mode: 'alive', retry: 3, timeout: 30
 ```alias
 import WHc2pngServer from 'w-hc2png/src/WHc2pngServer.mjs'
 
+//check the token before passing it: when both token and verify are not given (including a value of undefined, such as an environment variable that is not set), the server does not verify requests
+let token = process.env.HC2PNG_TOKEN
+if (!token) {
+    throw new Error('HC2PNG_TOKEN is not set')
+}
+
 let opt = {
     port: 9020,
     apiName: 'api',
+    token, //requests must have the header 'Authorization: Bearer <token>'
+    // verify: async ({ token, method, path, req }) => true, //use this instead of token to check requests by yourself, only a result of exactly true passes
     // host: 'localhost', //default 'localhost' (loopback only); use '0.0.0.0' to accept remote connections
-    // cors: true, //default true (any web page may call the API cross-origin); set false or a Hapi cors object such as { origin: ['https://example.com'] } to restrict; a given but invalid value throws
-    // whOpt: { executablePath: '...', retry: 3, timeout: 30000, writeError: false, fdErr: './_convertTemp' }, //server-side drawing options
+    // allowedOrigins: '*', //default '*' (web pages of any origin may call the API); list the allowed ones such as ['https://example.com'], or use [] to refuse every request that has an Origin header
+    // cors: { credentials: true }, //Hapi cors settings other than origin
+    // maxBytes: 10485760, maxConcurrent: 2, maxQueue: 50, queueTimeoutMs: 60000, //limits, see the notes below
+    // whOpt: { executablePath: '...', retry: 3, timeout: 60000, writeError: false, fdErr: './_convertTemp' }, //server-side drawing options
 }
 WHc2pngServer(opt)
 
 ------------------------
 
 [POST] http://localhost:9020/api
+Authorization: Bearer <token>
 
 {
     width: 500,
@@ -236,15 +247,48 @@ WHc2pngServer(opt)
 
 ------------------------
 
-response: { b64: 'data:image/png;base64, ...' } or { err: '...' },
+success: status 200, { b64: 'data:image/png;base64, ...' },
 plus ignoredWhOpt: [...] when the request whOpt contains keys that are not accepted
+
+failure: status 4xx or 5xx, { err: '...', code: '...' },
+plus data: { ignoredWhOpt: [...] } when opt is invalid or the drawing fails, and the request whOpt contains keys that are not accepted
 ```
 
+Check the HTTP status first, then branch on `code`. `err` is a fixed text; the reason of a failed drawing is only in the server log (`logDetail: true` or `funLog`).
+
+This applies to every failure that the service replies to. The connection is closed without a reply when a body larger than `maxBytes` is sent with chunked transfer encoding, or when the body is not completed within the time limit. A request that is not valid HTTP, an HTTP/1.1 request without a `Host` header, headers that are too long and an unknown value of `Expect` do not reach the service: Node answers them itself with 400 or 417, without a JSON body, and they are not logged.
+
+| Status | `code` | Meaning |
+|---|---|---|
+| 400 | `badRequest` | the body, the Cookie header or the request target is malformed |
+| 400 | `invalidBody` | the body is not an object |
+| 400 | `invalidWhOpt` | `whOpt` is a text that is not valid JSON5 |
+| 400 | `invalidOpt` | `opt` is invalid |
+| 401 | `unauthorized` | the token is missing or wrong, or `verify` did not give `true` |
+| 403 | `badOrigin`, `badHost` | the origin is not in `allowedOrigins`, or the Host header is malformed or not in `allowedHosts` |
+| 403 | `undeclared` | the route was not added by `server.app.gate.route` |
+| 404 | `notFound` | unknown path or method |
+| 408 | `bodyTimeout` | the body was not received in 180 seconds |
+| 413 | `bodyTooLarge` | the body is larger than `maxBytes` |
+| 415 | `badMediaType` | the content type is not supported |
+| 500 | `drawFailed`, `handlerError` | the drawing failed, or another unexpected error happened |
+| 503 | `busy`, `queueTimeout` | too many drawings are waiting, or the drawing did not start in time; retry later |
+| 503 | `stopping`, `unavailable` | the server is stopping, or the whole request took more than 290 seconds |
+
+The promise returned by `WHc2pngServer` resolves to the Hapi server. To add your own route to it, use `server.app.gate.route({ method, path, gate: 'public', handler })` (or `gate: 'login'` for the same verification as the API); a route added directly by `server.route` always replies 403, and `server.start()` throws when the server is started again after `server.stop()` with such a route. The settings of `opt.cors` only apply to the drawing route; write `options: { cors: { ... } }` in your own route when it needs them. `server.app.gate.table()` gives all registered routes as `[{ method, path, vhost, gate }]`.
+
+`server.stop()` first refuses the waiting and new requests, waits for the running drawings to finish and reply, and then closes the resident browser. It may take as long as one drawing can take, about `retry × (timeout + 25 s) + 5 s × (retry - 1)`, which is about 265 seconds by default, and longer while the first drawing is still downloading the browser. The `timeout` of `server.stop({ timeout })` does not limit this wait. To shorten it, lower the server-side `whOpt.timeout` or `whOpt.retry`, and get the browser with `ensureBins()` of `w-html2png` before starting the server. The download also counts toward the 290 seconds of the request that triggers it.
+
 #### Server security notes:
-- The server binds to `localhost` by default. Exposing it (`host: '0.0.0.0'`) is only recommended behind a gateway/reverse proxy that restricts who can call it.
+- The server binds to `localhost` by default. Set `token` or `verify` when you expose it (`host: '0.0.0.0'`), and put it behind a gateway/reverse proxy that restricts who can call it.
+- When neither `token` nor `verify` is given, anyone who can connect can use the server, and a warning is printed at start. A value of `undefined` counts as not given for `token`, `verify` and `allowedHosts`, so check values taken from environment variables before passing them. An empty string throws synchronously. To state that the server is public on purpose, use `verify: () => true`.
+- Requests are verified before the body is read. A caller that is not verified and sends a large body may only see the connection being closed. The same applies to a verified caller that sends a body larger than `maxBytes` with chunked transfer encoding.
+- Four limits keep the use of memory and time bounded: `maxBytes` (size of a request body, also after decompression) prevents a single request from using up the memory; `maxConcurrent` is the number of drawings at the same time; `maxQueue` is the number of requests waiting for a drawing; `queueTimeoutMs` is the longest wait. The bodies of waiting requests stay in memory, so lower `maxQueue` when you raise `maxBytes`. An invalid value takes the default. Each server instance counts its own drawings.
+- A request whose client leaves before its drawing starts is not drawn and gives up its place at once. A drawing whose request has timed out, or whose client leaves after it starts, keeps running and keeps its place until it ends. Each attempt of a drawing is limited to 60 seconds unless the server-side `whOpt.timeout` is given.
 - `opt` given as a string, and `whOpt.execJsHead` / `whOpt.execJsPost`, are JavaScript executed in a Chrome launched with `--no-sandbox`. This is inherent to the feature: anyone who can call the API can run arbitrary JavaScript in that browser.
-- `cors` defaults to `true`, so any web page opened by a user on the same machine/network can call the API from the browser. Set `cors: false` when cross-origin calls are not needed, or a Hapi cors object that lists the allowed origins, for example `cors: { origin: ['https://example.com'] }`. A given but invalid `cors` (for example `'false'`, `0`, `{}`, an origin given as a string or an array, or `{ origin: undefined }`) throws synchronously and the server does not start. An object without an `origin` key, such as `{ credentials: true }`, is passed to Hapi, whose default origin is any origin.
-- From the request, `whOpt` only accepts `mode`, `scriptsHead`, `stylesHead`, `execJsHead`, `execJsPost`. Settings that involve paths, processes or file writes (such as `executablePath`, `modeHeadless`, `retry`, `timeout`, `writeError`, `fdHtml`, `fdErr`) are ignored and listed in the response field `ignoredWhOpt`; provide them on the server side via `WHc2pngServer({ whOpt })`. `timeout` is ignored from the request because an attempt that times out may close (or force-kill) the resident browser shared by all requests, failing the concurrent ones; the server-side `whOpt.timeout` cannot be lengthened or shortened by a request.
+- `allowedOrigins` defaults to `'*'`, so any web page opened by a user on the same machine/network can call the API from the browser. Use `allowedOrigins: []` when calls from web pages are not needed, or list the allowed origins, for example `allowedOrigins: ['https://example.com']`. Each one must be exactly what the browser sends; patterns such as `https://*.example.com` are not supported. List them in the form given by `new URL(v).origin`, which for http and https origins means a lower-case host, no default port and no trailing slash. `null` and custom schemes (such as `app://` in desktop or mobile shells) can not be listed; use `'*'` with `token` or `verify` for them. A request from another origin gets 403 and nothing is drawn; a request without an Origin header is not affected. An invalid value throws synchronously and the server does not start, and so does `allowedOrigins: undefined` (for example an allow list that was not loaded).
+- `cors` only takes the Hapi cors settings other than `origin` (`credentials`, `maxAge`, `additionalHeaders`, `additionalExposedHeaders`, ...), and only applies to the drawing route. A boolean, an object with an `origin` key, or settings that Hapi does not accept throw synchronously.
+- From the request, `whOpt` only accepts `mode`, `scriptsHead`, `stylesHead`, `execJsHead`, `execJsPost`. Settings that involve paths, processes or file writes (such as `executablePath`, `modeHeadless`, `retry`, `timeout`, `writeError`, `fdHtml`, `fdErr`) are ignored and listed in the response field `ignoredWhOpt` (`data.ignoredWhOpt` when the request fails); provide them on the server side via `WHc2pngServer({ whOpt })`. `timeout` is ignored from the request because an attempt that times out may close (or force-kill) the resident browser shared by all requests, failing the concurrent ones; the server-side `whOpt.timeout` cannot be lengthened or shortened by a request.
 
 ## 用法
 前置條件:未給 `whOpt.executablePath` 時,首次出圖經 w-html2png 取得免安裝 Chrome(下載約 200MB,只支援 Windows);可先呼叫 w-html2png 之 `ensureBins()` 取得.
@@ -272,11 +316,47 @@ test()
 
 ## Breaking changes
 
+### Versions after 1.1.87: verification, origins, limits and failure replies of the server
+
+To find the code to check before upgrading, search your project, for example `git grep -nE "w-hc2png|WHc2png|cors|ignoredWhOpt|\.err\b"`. Projects that only call the server over HTTP are affected as well. The drawing itself, the parameters of `WHc2png` and the body of a successful reply are unchanged. A request whose body is followed by content that is not legal gets 400, and the server goes on.
+
+| # | Before | Now | What to do |
+|---|---|---|---|
+| 1 | `opt.cors` took a boolean or Hapi cors settings. Settings that Hapi does not accept rejected the returned promise, and `{}` threw synchronously. `origin` could list `null`, custom schemes (such as `app://` in desktop or mobile shells), and origins with an upper-case host, a default port or a trailing slash | `opt.cors` only takes the settings other than `origin`; a boolean, an object with an `origin` key, or settings that Hapi does not accept throw synchronously, and `{}` is valid and does not limit the origins. Origins are decided by `opt.allowedOrigins`, and a request from another origin gets 403 without being executed. It takes origins in the form given by `new URL(v).origin` (for http and https: a lower-case host, no default port, no trailing slash); `null`, custom schemes and any other form throw synchronously at start, and so does `allowedOrigins: undefined` (as `{ origin: undefined }` did) | See the table below. Each origin must be exactly what the browser sends; patterns such as `https://*.example.com` are not supported. When you only handled a wrong `cors` by `.catch`, also catch the synchronous error |
+| 2 | Invalid input and failed drawings replied HTTP 200 with `{ err }` | 400, 401, 403, 404, 408, 413, 415, 500 or 503 with `{ err, code[, data] }` | Check the HTTP status first, then branch on `code`. With axios and other clients that throw for a status other than 2xx, read `response.data` of the error |
+| 3 | `err` of a failed drawing was the original error text | `err` is always `can not generate png` | Find the reason on the server: `logDetail: true` or `funLog` |
+| 4 | `ignoredWhOpt` was at the top level of a failure reply | It is in `data.ignoredWhOpt` | Read the new place; it is unchanged in a successful reply |
+| 5 | The content type of a successful reply was `text/html` | `application/json` | Nothing when you read it with `r.json()`, axios or `JSON.parse`; change code that depends on the content type |
+| 6 | The body limit was 1000 MB | 10 MB by default; a larger body gets 413. Sent with chunked transfer encoding, JSON and form bodies get the connection closed, and multipart gets 400 `badRequest` | Set `maxBytes` when you need more, and lower `maxQueue`. When you send large bodies chunked, treat a closed connection as possibly too large |
+| 7 | The number of drawings was not limited | 2 at the same time, 50 waiting, waiting at most 60 seconds; beyond that 503. A request whose client leaves before its drawing starts is not drawn | Set `maxConcurrent`, `maxQueue` and `queueTimeoutMs` according to the memory of the host. Clients retry later on 503 `busy` and `queueTimeout` |
+| 8 | There was no time limit when the server-side `whOpt.timeout` was not given | 60 seconds for each attempt, and 503 after 290 seconds for the whole request | Set the server-side `whOpt.timeout` when a drawing needs more time, for example to wait for external resources |
+| 9 | A body that is not an object replied a blank image | 400 `invalidBody` | Send an object |
+| 10 | `token`, `verify` and other unknown keys were ignored | They take effect. When neither is given (including a value of `undefined`), requests are not verified and a warning is printed at start; an empty `token` throws synchronously | Set one of them to restrict who can call the server, and check that a value from an environment variable exists before passing it. When the server is public on purpose, ignore the warning or use `verify: () => true` |
+| 11 | You could add your own route by `server.route`, and it also had the settings of `opt.cors` | Such a route replies 403 `undeclared`, and `server.start()` throws when the server is started again after `server.stop()`. `credentials`, `maxAge`, `additionalHeaders` and `additionalExposedHeaders` of `opt.cors` only apply to the drawing route | Use `server.app.gate.route({ ..., gate: 'public' })` or `'login'`, and write `options: { cors: { ... } }` in the route when it needs those settings |
+| 12 | `WHc2png` rejected its own errors as strings, and an `opt` that can not be serialized as the original error of the engine | An `Error` with `code`: `E_INVALID_WHOPT`, `E_INVALID_OPT` or `E_READ_HIGHCHARTS`; the messages are unchanged, and `invalid opt: must be serializable to JSON` is new | Compare `err.code` instead of the string; read `err.message` for the text. Errors from `w-html2png` are still strings |
+| 13 | `funLog` only received the warnings of `debug`; logs were texts such as `w-hc2png catch ...`; the start error for an invalid `host` mentioned `opt.cors` | `funLog` receives the logs as `(label, safe, detail)` with labels that start with `[w-hc2png]`, except for the warnings of `debug`, which are still `(msg, info)`, and the start message `Server running at: ...`, which is still written to the console; the start error is `invalid opt.host: must be a valid host of a Hapi server` | Change code that filters logs or compares messages by text |
+| 14 | A request target without a path replied 400 `{ err: 'invalid request path: ...' }`; a malformed Host header replied 400 `{ statusCode, error, message }`; a full URL whose host differs from the Host header, or more than one Host header, was served | The first still replies 400, with `{ err: 'bad request', code: 'badRequest' }`; the other three reply 403 `badHost` | Compare `code` instead of the text. Behind a proxy, make sure there is only one well-formed Host header and that it matches the host of a full URL |
+| 15 | `server.stop()` made running drawings fail in the default `alive` mode, and waited at most 5 more seconds in `single` mode | Waiting and new requests get 503 `stopping`, and the browser is closed after all running drawings finish. `server.stop()` may therefore take about 265 seconds (default; longer while the first drawing is downloading the browser) | If your shutdown procedure has its own time limit, raise it, or lower the server-side `whOpt.timeout` and `whOpt.retry`, and get the browser with `ensureBins()` of `w-html2png` before starting the server |
+| 16 | Bad JSON, a broken compressed body, a malformed multipart body or Cookie header (400), an unknown path (404), a body that is too large (413) and an unsupported content type (415) replied `{ statusCode, error, message }` | `{ err, code }` with the same status. A malformed Cookie header is found before the verification, so it is 400 even without a token | Read `err`, `code` and the HTTP status instead of `message` and `statusCode` |
+| 17 | A body not received in 180 seconds got 408 `{ statusCode, error, message }` whenever it was completed, or the connection was closed after 300 seconds | 408 `{ err: 'request timeout', code: 'bodyTimeout' }` when it is completed within 1 second after the limit, otherwise the server closes the connection | Clients that upload slowly treat a closed connection as a failure and retry |
+| 18 | A 404 for a request with an Origin header had `access-control-expose-headers`, and `access-control-allow-credentials` when `credentials` was set | The 404 only has `access-control-allow-origin` and `vary`; the drawing route is unchanged | A web page that calls with credentials can not read the body of the 404; check that the path is right |
+
+How to change `opt.cors`:
+
+| Old `cors` | New options |
+|---|---|
+| `true`, or an object without `origin` | not needed, or the same object |
+| `false` | `allowedOrigins: []` |
+| `{ origin: ['https://example.com'], ...others }` | `allowedOrigins: ['https://example.com'], cors: { ...others }` |
+| `{ origin: ['*'], ...others }`, `{ origin: 'ignore', ...others }` | `cors: { ...others }`, with `allowedOrigins` not given or `'*'` (not `['*']` or `'ignore'`). With the old `'ignore'`, `access-control-allow-origin` changes from `*` to the origin of the request |
+| `origin` with an upper-case host, a default port or a trailing slash, such as `'https://Example.com:443/'` | the form given by `new URL(v).origin`, such as `allowedOrigins: ['https://example.com']` |
+| `origin` with `null` or a custom scheme, such as `['app://x']` | can not be listed: `allowedOrigins` not given or `'*'`, with `token` or `verify` set |
+
 ### Versions after 1.1.85: `cors`, `whOpt`, `opt` and server start errors
 
 To find the code to check before upgrading, search your project for the settings below, for example `git grep -nE "cors|whOpt|WHc2pngServer|not an effective object"`.
 
-- **`WHc2pngServer` `opt.cors`**: a given but invalid value now throws synchronously `Error('invalid opt.cors: must be a boolean or a non-empty object')`. Previously it was replaced by `true`, which allows any origin, so an attempt to restrict access could silently open it. `undefined` and `null` still use `true`; `true`, `false` and a non-empty Hapi cors object work as before. Common mistakes that now throw:
+- **`WHc2pngServer` `opt.cors`** (changed again after 1.1.87, see row 1 of the section above): a given but invalid value now throws synchronously `Error('invalid opt.cors: must be a boolean or a non-empty object')`. Previously it was replaced by `true`, which allows any origin, so an attempt to restrict access could silently open it. `undefined` and `null` still use `true`; `true`, `false` and a non-empty Hapi cors object work as before. Common mistakes that now throw:
 
 | Given `cors` | Correct form |
 |---|---|
@@ -286,22 +366,22 @@ To find the code to check before upgrading, search your project for the settings
 | `{}`, `{ origin: undefined }` (for example an allow list that was not loaded) | `{ origin: ['https://example.com'] }`, or `true` when any origin is intended |
 
 - **`WHc2pngServer` `opt.whOpt`**: a given value that is not a plain object (string, array, number, class instance, ...) now throws synchronously `Error('invalid opt.whOpt: must be a readable object')`. Previously the whole setting, including `executablePath`, `timeout` and `fdErr`, was silently dropped, or a class instance was accepted. `{}` is valid. The object is copied when the server starts; changing it afterwards has no effect on the running server.
-- **`WHc2png` `whOpt`**: a given value that is not a plain object now rejects with the string `'invalid whOpt: must be a readable object'`. Previously it was spread into a plain object, so a string or an array was ignored and a class instance bypassed the checks of `w-html2png`. `undefined`, `null`, `{}` and objects without a prototype are accepted.
-- **`WHc2png` `opt`**: an empty object `{}` (the documented default) is now accepted and draws a chart without data; `null` is treated as not given and takes the same default (previously rejected). Other invalid values still reject, and the message changed from `'opt is not an effective object or string'` to `'invalid opt: must be an object or a non-empty string of JavaScript code'`. The server replies with the same message in `err`.
+- **`WHc2png` `whOpt`** (after 1.1.87 the rejection is an `Error` with `code`, see row 12 of the section above): a given value that is not a plain object now rejects with the string `'invalid whOpt: must be a readable object'`. Previously it was spread into a plain object, so a string or an array was ignored and a class instance bypassed the checks of `w-html2png`. `undefined`, `null`, `{}` and objects without a prototype are accepted.
+- **`WHc2png` `opt`** (after 1.1.87 the rejection is an `Error` with `code`, and the server replies 400 with `code`, see rows 2 and 12 of the section above): an empty object `{}` (the documented default) is now accepted and draws a chart without data; `null` is treated as not given and takes the same default (previously rejected). Other invalid values still reject, and the message changed from `'opt is not an effective object or string'` to `'invalid opt: must be an object or a non-empty string of JavaScript code'`. The server replies with the same message in `err`.
 - **`width`, `height`**: the minimum is now 1. A value between 0 and 1 takes the default (700, 400); previously it was drawn with a rounded size or rejected with `'width <= 0'`. `scale` is unchanged (greater than 0).
-- **Server start errors**: the returned promise now rejects with a fixed message that does not contain the given settings: `'invalid opt.host or opt.cors: must be valid settings of a Hapi server'`, `'invalid opt.apiName: must be a valid Hapi route path'`, or `'can not start server (code X)'` with the system error code in `err.code` (for example `EADDRINUSE`, `ENOTFOUND`). Previously the original error of Hapi or Node was passed on. Code that reads `err.code` keeps working; code that matches the original message, or reads `err.address` or `err.port`, needs to change.
-- **Request target without a path** (after 1.1.86): the server replies with status 400 and `{ err: 'invalid request path: must be a non-empty string' }`. Requests whose target has a path are not affected.
+- **Server start errors** (after 1.1.87 the first message only names `opt.host`, see row 13 of the section above): the returned promise now rejects with a fixed message that does not contain the given settings: `'invalid opt.host or opt.cors: must be valid settings of a Hapi server'`, `'invalid opt.apiName: must be a valid Hapi route path'`, or `'can not start server (code X)'` with the system error code in `err.code` (for example `EADDRINUSE`, `ENOTFOUND`). Previously the original error of Hapi or Node was passed on. Code that reads `err.code` keeps working; code that matches the original message, or reads `err.address` or `err.port`, needs to change.
+- **Request target without a path** (after 1.1.86; the body of the reply changed after 1.1.87, see row 14 of the section above): the server replies with status 400 and `{ err: 'invalid request path: must be a non-empty string' }`. Requests whose target has a path are not affected.
 
 ### Input checks: size limits, server port and options
 
 The signatures of `WHc2png` and `WHc2pngServer` are unchanged; the handling of invalid input changes as follows:
 - **`width`, `height`, `scale` no longer reject.** A value that is not given (`undefined`, `null`) or is given but invalid now takes the default (700, 400, 3) instead of rejecting with `'width is not a number'` or `'width <= 0'` (likewise for `height` and `scale`). Invalid means: not a finite number or numeric string (for example `'Infinity'`, `'0x10'`, `'1e400'`, wrapper objects, arrays), not greater than 0, or above the upper limit.
 - **Upper limits.** `width` and `height` are at most 20000, `scale` is at most 10. If the output size `(width × scale) × (height × scale)` is then above 64,000,000 pixels (for example 8000 × 8000), all three take the defaults (output 2100 × 1200). With the bundled Chrome, a 64,000,000-pixel drawing peaked at about 1.3 to 1.9 GB of browser memory in our measurements.
-- **Highcharts read failure** rejects with the fixed string `'can not read highcharts'`. The original error message, which could contain local paths, is no longer appended.
+- **Highcharts read failure** (after 1.1.87 the rejection is an `Error` with `code`, see row 12 of the section for versions after 1.1.87) rejects with the fixed string `'can not read highcharts'`. The original error message, which could contain local paths, is no longer appended.
 - **`whOpt.execJsHead` / `whOpt.execJsPost`**: a value that is neither a string nor an array (for example `null`, a number, an object or a boolean) is treated as not given. Previously it failed with a `TypeError`.
 - **`WHc2pngServer` `opt.port`** must be an integer from 1 to 65535 (number or numeric string). A given but invalid port, including `0`, now throws synchronously `Error('invalid opt.port: must be an integer from 1 to 65535')`. Previously such a port fell back to 8080, listened on a random port (`0` and negative numbers), was converted (`'0x10'` became port 16), or failed asynchronously at start. `undefined` and `null` still use 8080.
 - **`WHc2pngServer` `opt`** must be a plain object. A given non-plain value (string, array, number, class instance, object with a custom prototype) throws synchronously `Error('invalid opt: must be a readable object')`. Only own properties of `opt` are read.
-- **Server requests.** A request without `width`, `height` or `scale` (or with `null` or invalid values) is drawn with the defaults above instead of replying `{ err: 'width is not a number' }`. A `whOpt` string that is not valid JSON5 replies `{ err: 'invalid whOpt: must be a valid JSON5 text' }`. The `err` field holds the error message only, without an `Error: ` prefix. The server log prints the message only, without the stack, and replaces control characters in ignored request keys with `?`.
+- **Server requests** (after 1.1.87 failures reply 4xx or 5xx with `code`, and the server log has another format, see rows 2 and 13 of the section for versions after 1.1.87). A request without `width`, `height` or `scale` (or with `null` or invalid values) is drawn with the defaults above instead of replying `{ err: 'width is not a number' }`. A `whOpt` string that is not valid JSON5 replies `{ err: 'invalid whOpt: must be a valid JSON5 text' }`. The `err` field holds the error message only, without an `Error: ` prefix. The server log prints the message only, without the stack, and replaces control characters in ignored request keys with `?`.
 
 ### Dependency upgrade (`w-html2png` ^1.0.57, `wsemi` ^1.9.33)
 

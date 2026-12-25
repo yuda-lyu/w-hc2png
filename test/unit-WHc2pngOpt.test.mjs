@@ -13,7 +13,7 @@ import { getChromeExe } from './tools/chromeExe.mjs'
 //  undefined、null取預設(700、400、3); 給了而非有效數字(isenum: 'Infinity'、'0x10'、'1e400'、包裝物件等)或超出範圍(width、height為1至20000, scale大於0且至多10)亦取預設(K3〈超出範圍亦同〉);
 //  輸出像素總量(width×scale)×(height×scale)超過64000000時, 三者皆取預設; 有效者(含數字字串)轉為數值使用
 //帳本R21: whOpt.execJsHead、execJsPost為非空字串轉單元素陣列、陣列照用, 其餘(null、數字、物件、布林、空字串)視為未給(不得拋TypeError)
-//帳本R22: 讀本套件highcharts失敗時reject固定訊息'can not read highcharts'(V20: 不含路徑與原錯誤之訊息)
+//帳本R22: 讀本套件highcharts失敗時reject固定之Error(code為'E_READ_HIGHCHARTS', 訊息為'can not read highcharts'; V20: 不含路徑與原錯誤之訊息)
 //帳本R27、R28(第1499、1078項): whOpt非一般物件即reject, 空物件opt照常出圖(本檔以真瀏覽器各驗代表案, 全部形狀見unit-WHc2pngInput.test.mjs)
 //出圖以alive模式(retry: 1, timeout: 60000)進行, 斷言輸出PNG之寬高(=寬×scale、高×scale), 以此觀察WHc2png實際採用之值(不用替身)
 
@@ -185,7 +185,7 @@ describe(`unit-WHc2pngOpt`, function() {
         assertChartPng(Buffer.from(r.b64, 'base64'), { width: 300, height: 200, minNonWhite: 100, name: 'empty-opt' })
     })
 
-    //R27: 真模組對非一般物件之whOpt亦reject固定字串(類別實例之executablePath指向不存在之檔: 若到達出圖, 訊息會是w-html2png者); 無原型物件照常出圖
+    //R27: 真模組對非一般物件之whOpt亦reject固定之Error(類別實例之executablePath指向不存在之檔: 若到達出圖, 訊息會是w-html2png者); 無原型物件照常出圖
     it(`should reject a whOpt that is not a plain object and accept a null-prototype one `, async function() {
         if (!isWindows()) {
             this.skip()
@@ -197,7 +197,8 @@ describe(`unit-WHc2pngOpt`, function() {
         }
         for (let [label, whOpt] of [['\'ab\'', 'ab'], ['class instance', new WithPath()]]) {
             let r = await draw(60, 50, 1, whOpt)
-            assert.strict.equal(r.err, 'invalid whOpt: must be a readable object', `whOpt=${label}`)
+            assert.ok(r.err instanceof Error, `whOpt=${label}: expect an Error, got [${errText(r.err)}]`)
+            assert.deepStrictEqual([r.err.code, r.err.message], ['E_INVALID_WHOPT', 'invalid whOpt: must be a readable object'], `whOpt=${label}`)
         }
         let r = await draw(60, 50, 1, Object.assign(Object.create(null), whOptBase))
         assert.deepStrictEqual(dimsOf(r, 'null prototype'), [60, 50])
@@ -296,9 +297,9 @@ describe(`unit-WHc2pngOpt`, function() {
         catch (e) {
             err = e
         }
-        assert.ok(typeof err === 'string', `expect a string rejection, got [${errText(err)}]`)
-        assert.strict.equal(err, 'can not read highcharts')
-        assert.ok(!err.includes(fdHc), 'message must not contain the path')
+        assert.ok(err instanceof Error, `expect an Error, got [${errText(err)}]`)
+        assert.deepStrictEqual([err.code, err.message], ['E_READ_HIGHCHARTS', 'can not read highcharts'])
+        assert.strict.equal(Object.prototype.hasOwnProperty.call(err, 'cause'), false, 'the original error (which has the path) is not attached')
     })
 
 })

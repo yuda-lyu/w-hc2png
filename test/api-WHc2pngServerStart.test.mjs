@@ -11,18 +11,20 @@ import { isWindows } from './tools/child.mjs'
 import { getChromeExe } from './tools/chromeExe.mjs'
 
 
-//排程第1499項(HC-n1、HC-n2)與第1078項③④: WHc2pngServer起動時對cors、whOpt之嚴格讀取, 與起動失敗之固定訊息(埠9035-9039)
-//帳本R14: opt.cors屬安全相關之選項(K3例外), 給了而非布林、非非空物件, 或有自有鍵origin而其值為undefined(白名單變數未定義, Hapi會套用預設之任意來源)者, 同步拋錯'invalid opt.cors: must be a boolean or a non-empty object'(不含值), 不起動; 未給、null取true
+//排程第1499項(HC-n1、HC-n2)與第1078項③④: WHc2pngServer起動時對cors、allowedOrigins、whOpt之嚴格讀取, 與起動失敗之固定訊息(埠9035-9039)
+//帳本R14: 允許之來源只由opt.allowedOrigins決定, 沒有此鍵與null允許任意來源, 有此鍵而其值為undefined(來源清單之變數未定義)者同步拋錯; opt.cors只收origin以外之Hapi cors設定,
+//  給了而非一般物件(含布林)、含origin鍵(不論其值)、Hapi不接受或讀取即拋錯者, 同步拋錯(固定訊息, 不含值), 不起動; 未給、null、空物件取Hapi之預設
 //帳本R23: opt.whOpt給了而非一般物件, 或讀取其屬性即拋錯者, 同步拋錯'invalid opt.whOpt: must be a readable object'; 空物件有效; 於起動時取一次副本
-//帳本R29: 起動失敗(Hapi拒收host或cors之內容、拒收apiName組成之路徑、監聽失敗)以固定訊息之Error reject, 不含輸入值與Hapi之整份設定; 監聽失敗者附系統錯誤碼於訊息與err.code
+//帳本R29: 起動失敗(Hapi拒收host、拒收apiName組成之路徑、監聽失敗)以固定訊息之Error reject, 不含輸入值與Hapi之整份設定; 監聽失敗者附系統錯誤碼於訊息與err.code
 //帳本R12、R27: 請求之whOpt經白名單過濾後交給WHc2png者恆為一般物件
 
 
 let fpNotExe = path.resolve('./test/tools/png.mjs') //存在但不可執行之檔案, 若被當成瀏覽器執行檔將啟動失敗
 let PORT = 9035
-let MSG_CORS = 'invalid opt.cors: must be a boolean or a non-empty object'
+let MSG_CORS = 'invalid opt.cors: must be Hapi cors settings without origin, use opt.allowedOrigins'
+let MSG_ORIGINS = 'invalid opt.allowedOrigins: must be \'*\' or an array of \'self\' and origins like https://a.b:8080'
 let MSG_WHOPT = 'invalid opt.whOpt: must be a readable object'
-let MSG_SETTING = 'invalid opt.host or opt.cors: must be valid settings of a Hapi server'
+let MSG_SETTING = 'invalid opt.host: must be a valid host of a Hapi server'
 let MSG_PATH = 'invalid opt.apiName: must be a valid Hapi route path'
 let MSG_REQ_OPT = 'invalid opt: must be an object or a non-empty string of JavaScript code'
 let MSG_REQ_JSON5 = 'invalid whOpt: must be a valid JSON5 text'
@@ -111,7 +113,7 @@ async function post(port, body, headers = {}) {
         headers: { 'content-type': 'application/json', ...headers },
         body: JSON.stringify(body),
     })
-    return { headers: resp.headers, j: await resp.json() }
+    return { status: resp.status, headers: resp.headers, j: await resp.json() }
 }
 
 
@@ -140,20 +142,25 @@ describe(`api-WHc2pngServerStart`, function() {
     //R14: 給了而無效之cors同步拋錯(訊息恰等, 故不含值), 該埠未被監聽
     it(`should throw synchronously when opt.cors is invalid `, async function() {
         let cases = [
+            ['true', true],
+            ['false', false],
             ['\'false\'', 'false'],
             ['\'\'', ''],
             ['\'http://a.example\'', ORIGIN_A],
             ['0', 0],
             ['1', 1],
             ['NaN', NaN],
-            ['{}', {}],
             ['[]', []],
             ['[\'http://a.example\']', [ORIGIN_A]],
             ['Object(false)', Object(false)], //Boolean之包裝物件
             ['function', () => {}],
+            ['{ origin: [a] }', { origin: [ORIGIN_A] }],
             ['{ origin: undefined }', { origin: undefined }],
             ['{ origin: undefined, credentials: true }', { origin: undefined, credentials: true }],
             ['throwing origin', throwing('origin')],
+            ['throwing credentials', throwing('credentials')],
+            ['{ zqx: 1 }', { 'zqx-secret': 1 }], //Hapi不接受之鍵
+            ['{ maxAge: text }', { maxAge: 'zqx-secret' }], //Hapi不接受之值
             ['revoked proxy', revokedProxy()],
         ]
         for (let [label, cors] of cases) {
@@ -170,33 +177,43 @@ describe(`api-WHc2pngServerStart`, function() {
         assert.equal(await connectable(PORT), false, 'nothing listens on the port')
     })
 
-    //R14正向對照: 未給、null、true允許任意來源; false不允許; 非空物件照用(只允許所列來源; 未列origin者依Hapi之預設)
-    it(`should follow a valid opt.cors `, async function() {
+    //R14: opt.allowedOrigins之鍵存在而值為undefined(清單之變數未定義)時同步拋錯, 該埠未被監聽
+    it(`should throw synchronously when opt.allowedOrigins is given as undefined `, async function() {
+        let r = await tryStart({ port: PORT, allowedOrigins: undefined })
+        assert.ok(r.thrown instanceof Error, `expect a synchronous throw, started[${r.started}]`)
+        assert.equal(r.thrown.message, MSG_ORIGINS)
+        assert.equal(await connectable(PORT), false, 'nothing listens on the port')
+    })
+
+    //R14正向對照: allowedOrigins未給、null允許任意來源; 清單只允許所列者, 其他來源403; 空清單不允許任何來源; origin以外之cors設定不影響允許之來源
+    it(`should follow a valid opt.allowedOrigins and opt.cors `, async function() {
         let cases = [
-            ['undefined', undefined, ORIGIN_A, ORIGIN_EVIL],
-            ['null', null, ORIGIN_A, ORIGIN_EVIL],
-            ['true', true, ORIGIN_A, ORIGIN_EVIL],
-            ['false', false, null, null],
-            ['{ origin: [a] }', { origin: [ORIGIN_A] }, ORIGIN_A, null],
-            ['{ credentials: true }', { credentials: true }, ORIGIN_A, ORIGIN_EVIL],
+            ['omitted', {}, true, true],
+            ['allowedOrigins null', { allowedOrigins: null }, true, true],
+            ['allowedOrigins [a]', { allowedOrigins: [ORIGIN_A] }, true, false],
+            ['allowedOrigins []', { allowedOrigins: [] }, false, false],
+            ['cors undefined', { cors: undefined }, true, true],
+            ['cors null', { cors: null }, true, true],
+            ['cors {}', { cors: {} }, true, true],
+            ['cors { credentials: true }', { cors: { credentials: true } }, true, true],
+            ['both', { allowedOrigins: [ORIGIN_A], cors: { credentials: true } }, true, false],
         ]
-        for (let [label, cors, expectA, expectEvil] of cases) {
-            await withServer({ port: PORT, cors }, async () => {
-                for (let [origin, expect] of [[ORIGIN_A, expectA], [ORIGIN_EVIL, expectEvil]]) {
+        for (let [label, o, okA, okEvil] of cases) {
+            await withServer({ port: PORT, ...o }, async () => {
+                for (let [origin, ok] of [[ORIGIN_A, okA], [ORIGIN_EVIL, okEvil]]) {
                     let r = await post(PORT, { opt: 123 }, { origin }) //以無效opt使其不需出圖即回應
-                    assert.equal(r.j.err, MSG_REQ_OPT, `cors=${label}`)
-                    assert.equal(r.headers.get('access-control-allow-origin'), expect, `cors=${label}, origin=${origin}`)
+                    let m = `${label}, origin=${origin}`
+                    assert.equal(r.status, ok ? 400 : 403, m)
+                    assert.deepEqual(r.j, ok ? { err: MSG_REQ_OPT, code: 'invalidOpt' } : { err: 'forbidden origin', code: 'badOrigin' }, m)
+                    assert.equal(r.headers.get('access-control-allow-origin'), ok ? origin : null, m)
+                    assert.equal(r.headers.get('access-control-allow-credentials'), ok && o.cors && o.cors.credentials ? 'true' : null, m)
                 }
             })
         }
     })
 
-    //R29: Hapi拒收cors或host之內容時, 固定訊息, 不含整份設定
-    it(`should reject a fixed message when Hapi refuses the cors object or the host `, async function() {
-        for (let [label, cors] of [['{ origin: null }', { origin: null }], ['{ origin: [] }', { origin: [] }], ['{ origin: text }', { origin: 'http://zqx-secret.example' }], ['{ Origin: [a] }', { Origin: ['http://zqx-secret.example'] }], ['{ zqx: 1 }', { 'zqx-secret': 1 }]]) {
-            let r = await tryStart({ port: PORT, cors })
-            assertRejectedFixed(r, MSG_SETTING, ['zqx-secret', String(PORT)], `cors=${label}`)
-        }
+    //R29: Hapi拒收host時, 固定訊息, 不含整份設定
+    it(`should reject a fixed message when Hapi refuses the host `, async function() {
         let r = await tryStart({ port: PORT, host: 'zqx secret' })
         assertRejectedFixed(r, MSG_SETTING, ['zqx secret', String(PORT)], 'host')
         assert.equal(await connectable(PORT), false, 'nothing listens on the port')
@@ -271,7 +288,7 @@ describe(`api-WHc2pngServerStart`, function() {
         assert.equal(await connectable(PORT), false, 'nothing listens on the port')
     })
 
-    //R23正向對照: 未給、null、空物件、一般物件、無原型物件皆可起動; 空物件於debug時不警告
+    //R23正向對照: 未給、null、空物件、一般物件、無原型物件皆可起動; 空物件於debug時不警告(設token使funLog不另收到未驗證之提示)
     it(`should start with an omitted, null, empty or plain opt.whOpt without a warning `, async function() {
         getOptReader.resetWarned() //警告每行程每鍵一次, 先重設使本案不受同行程其他案影響
         let msgs = []
@@ -279,7 +296,7 @@ describe(`api-WHc2pngServerStart`, function() {
             msgs.push(msg)
         }
         for (let [label, whOpt] of [['undefined', undefined], ['null', null], ['{}', {}], ['{ mode }', { mode: 'alive' }], ['null prototype', Object.assign(Object.create(null), { mode: 'alive' })]]) {
-            let r = await tryStart({ port: PORT, whOpt, debug: true, funLog })
+            let r = await tryStart({ port: PORT, whOpt, debug: true, funLog, token: 'zqx-token' })
             assert.equal(r.thrown, null, `whOpt=${label}`)
             assert.equal(r.started, true, `whOpt=${label}`)
         }
@@ -328,8 +345,9 @@ describe(`api-WHc2pngServerStart`, function() {
         await withServer({ port }, async () => {
             for (let [label, whOpt, err, ignored] of cases) {
                 let r = await post(port, { opt: 123, whOpt })
+                assert.equal(r.status, 400, `whOpt=${label}`)
                 assert.equal(r.j.err, err, `whOpt=${label}`)
-                assert.deepEqual(r.j.ignoredWhOpt, ignored, `whOpt=${label}`)
+                assert.deepEqual(r.j.data?.ignoredWhOpt, ignored, `whOpt=${label}`)
             }
         })
     })

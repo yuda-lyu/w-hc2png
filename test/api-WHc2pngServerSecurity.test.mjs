@@ -13,7 +13,8 @@ import { getChromeExe } from './tools/chromeExe.mjs'
 import { makeTrace } from './tools/trace.mjs'
 
 
-//D-11: Server之安全面(帳本R12, R13, R14, R18); 埠9022-9028
+//D-11: Server之安全面(帳本R12, R13, R14, R18), 及須以真瀏覽器驗之時限(R33)與停止服務(R34); 埠9022-9028
+//驗證、來源、上限與失敗回覆之其餘各案不需瀏覽器, 見api-WHc2pngServerGate.test.mjs與api-WHc2pngServerLimit.test.mjs
 
 
 let fdCase = path.resolve('./test/_tmp/api-WHc2pngServerSecurity')
@@ -131,8 +132,8 @@ describe(`api-WHc2pngServerSecurity`, function() {
         }
     })
 
-    //R14: cors未給時維持允許跨來源; cors:false時不帶access-control-allow-origin(以無效opt使其不需出圖即回應; 第1056項起無效width改取預設而出圖, 故不再以無效width觸發)
-    it(`should allow cross-origin by default and disallow when cors is false `, async function() {
+    //R14: allowedOrigins未給時維持允許跨來源; 為空清單時403且不帶access-control-allow-origin(以無效opt使其不需出圖即回應; 第1056項起無效width改取預設而出圖, 故不再以無效width觸發)
+    it(`should allow cross-origin by default and disallow when allowedOrigins is empty `, async function() {
         let port = 9024
         let origin = 'http://other.example'
         let s1 = await WHc2pngServer({ port })
@@ -144,10 +145,11 @@ describe(`api-WHc2pngServerSecurity`, function() {
         finally {
             await s1.stop()
         }
-        let s2 = await WHc2pngServer({ port, cors: false })
+        let s2 = await WHc2pngServer({ port, allowedOrigins: [] })
         try {
             let r = await post(port, { width: 1, height: 1, scale: 1, opt: 123 }, { origin })
-            assert.ok(r.j.err, 'expect err for invalid opt')
+            assert.strict.equal(r.status, 403)
+            assert.deepStrictEqual(r.j, { err: 'forbidden origin', code: 'badOrigin' })
             assert.strict.equal(r.headers.get('access-control-allow-origin'), null)
         }
         finally {
@@ -208,8 +210,8 @@ describe(`api-WHc2pngServerSecurity`, function() {
         let server = await WHc2pngServer({ port, whOpt: { executablePath: fpNotExe, retry: 1, writeError: true, fdErr: fdErrSrv } })
         try {
             let r = await post(port, { width: 300, height: 200, scale: 1, opt, whOpt: { executablePath: exe } })
-            assert.ok(r.j.err, `expect launch failure with server-side executablePath, got ${JSON.stringify(r.j).slice(0, 200)}`)
-            assert.deepStrictEqual(r.j.ignoredWhOpt, ['executablePath'])
+            assert.strict.equal(r.status, 500, `expect launch failure with server-side executablePath, got ${JSON.stringify(r.j).slice(0, 200)}`)
+            assert.deepStrictEqual(r.j, { err: 'can not generate png', code: 'drawFailed', data: { ignoredWhOpt: ['executablePath'] } })
             assert.ok(listFiles(fdErrSrv).length >= 1, 'server-side writeError/fdErr not applied')
         }
         finally {
@@ -228,14 +230,14 @@ describe(`api-WHc2pngServerSecurity`, function() {
         let server = await WHc2pngServer({ port, whOpt: { timeout: 1, retry: 1, onTrace: tr.onTrace } })
         try {
             let r = await post(port, { width: 300, height: 200, scale: 1, opt, whOpt: { timeout: 60000 } })
-            assert.ok(typeof r.j.err === 'string' && /^timeout\[1ms\] in /.test(r.j.err), `expect server-side timeout[1ms], got ${JSON.stringify(r.j).slice(0, 200)}`)
-            assert.strict.equal(r.j.b64, undefined)
-            assert.deepStrictEqual(r.j.ignoredWhOpt, ['timeout'])
+            assert.strict.equal(r.status, 500, `expect a failure, got ${JSON.stringify(r.j).slice(0, 200)}`)
+            assert.deepStrictEqual(r.j, { err: 'can not generate png', code: 'drawFailed', data: { ignoredWhOpt: ['timeout'] } })
 
-            //w-html2png收到之timeout為伺服器端之1, 不是請求端之60000
+            //w-html2png收到之timeout為伺服器端之1, 不是請求端之60000, 且失敗確為逾時(回覆不帶原因, 故由事件證明)
             let attempts = tr.ofType('attempt')
             assert.strict.equal(attempts.length, 1, 'expect exactly 1 attempt event (server-side retry: 1)')
             assert.strict.equal(attempts[0].timeout, 1)
+            assert.strict.equal(tr.ofType('timeout').length, 1, 'expect exactly 1 timeout event')
 
             //逾時時瀏覽器尚在啟動, 等其啟動完成後於背景關閉之事件, 使本案不留殘留行程
             await tr.wait('browser-close')
@@ -267,6 +269,57 @@ describe(`api-WHc2pngServerSecurity`, function() {
         }
         finally {
             await server.stop()
+        }
+    })
+
+    //R33: 伺服器端未給timeout時, 服務以60000交給w-html2png, 並照常出圖
+    it(`should draw with a timeout of 60000 when the server-side whOpt has none `, async function() {
+        if (!isWindows()) {
+            this.skip()
+        }
+        let port = 9028
+        let tr = makeTrace()
+        let server = await WHc2pngServer({ port, whOpt: { retry: 1, onTrace: tr.onTrace } })
+        try {
+            let r = await post(port, { width: 300, height: 200, scale: 1, opt })
+            assertChartPng(b64ToBuf(r.j), { width: 300, height: 200, minNonWhite: 2000, name: 'api-security-timeout-default' })
+            assert.deepStrictEqual(tr.ofType('attempt').map((e) => e.timeout), [60000])
+        }
+        finally {
+            await server.stop()
+        }
+    })
+
+    //R34: 出圖中停止服務: 該圖照常完成並回覆, 之後才關閉常駐瀏覽器。先出一張使常駐瀏覽器已啟動, 第二張於載入頁面(page.setContent)時停止
+    it(`should finish the running drawing before closing the browser when the server stops `, async function() {
+        if (!isWindows()) {
+            this.skip()
+        }
+        let port = 9028
+        let pmStop = null
+        let tr = makeTrace()
+        let server = null
+        let onTrace = (e) => {
+            tr.onTrace(e)
+            if (tr.ofType('attempt').length === 2 && pmStop === null && e.type === 'step' && e.step === 'page.setContent()') {
+                pmStop = server.stop()
+            }
+        }
+        server = await WHc2pngServer({ port, whOpt: { retry: 1, onTrace } })
+        try {
+            let body = { width: 300, height: 200, scale: 1, opt }
+            let r1 = await post(port, body)
+            assertChartPng(b64ToBuf(r1.j), { width: 300, height: 200, minNonWhite: 2000, name: 'api-security-stop-first' })
+            assert.strict.equal(pmStop, null)
+            let r2 = await post(port, body)
+            assert.ok(pmStop !== null, 'the server is stopped during the second drawing')
+            assert.strict.equal(r2.status, 200, `expect a png, got ${JSON.stringify(r2.j).slice(0, 200)}`)
+            assertChartPng(b64ToBuf(r2.j), { width: 300, height: 200, minNonWhite: 2000, name: 'api-security-stop-second' })
+            await pmStop
+            assert.strict.equal(await connectable('localhost', port), false, 'nothing listens after the stop')
+        }
+        finally {
+            await (pmStop || server.stop())
         }
     })
 
