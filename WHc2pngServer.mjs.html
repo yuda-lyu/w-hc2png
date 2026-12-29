@@ -47,13 +47,13 @@
         <article>
             <pre class="prettyprint source linenums"><code>import Hapi from '@hapi/hapi'
 import JSON5 from 'json5'
-import get from 'lodash-es/get.js'
 import isbol from 'wsemi/src/isbol.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
 import iseobj from 'wsemi/src/iseobj.mjs'
 import isenum from 'wsemi/src/isenum.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 import isPlainObj from 'wsemi/src/isPlainObj.mjs'
+import cloneData from 'wsemi/src/cloneData.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import getDiag from 'wsemi/src/getDiag.mjs'
 import getDiagBriefErr from 'wsemi/src/getDiagBriefErr.mjs'
@@ -68,6 +68,14 @@ import serverLimits from './_serverLimits.mjs'
 //timeout(帳本R18)不在此列: 逾時會關閉乃至強制結束該次所用之瀏覽器(服務預設為跨request共用之alive常駐瀏覽器, 並發中之其他request會失敗), 屬行程類設定, 只能由伺服器端opt.whOpt提供;
 //若開放, 請求端可給極大值取消伺服器端之時限, 或給極小值使共用瀏覽器反覆被關閉; onTrace為函數, 本就無法經JSON/JSON5傳入, 亦不在此列
 let keysWhOptReq = ['mode', 'scriptsHead', 'stylesHead', 'execJsHead', 'execJsPost']
+
+
+//isMode, 是否為有效之瀏覽器使用模式(帳本R12): 恰為'single'或'alive', 其餘(空字串、null、大小寫不符、帶空白等)視為未給
+let isMode = (v) => v === 'single' || v === 'alive'
+
+
+//servers, 本行程執行中之服務(帳本R34): alive模式之常駐瀏覽器由同行程之各服務共用, 最後一個停止者才關閉; 監聽成功後才加入, 故啟動失敗者不在其內
+let servers = new Set()
 
 
 //MSG_SETTING, MSG_PATH, 起動時Hapi拒收設定、拒收路徑之固定訊息(帳本R29, V20: 不帶輸入值與Hapi之訊息)
@@ -89,9 +97,10 @@ let genStartError = (err) => {
  * 提供Highcharts設定檔(含數據)轉png圖服務
  *
  * 服務內部繪圖預設採alive常駐瀏覽器模式跨request重用，省去每次啟閉瀏覽器開銷；
- * 呼叫端於request之whOpt自帶mode則尊重其設定
+ * 呼叫端於request之whOpt自帶mode為'single'或'alive'者則尊重其設定，其餘之值視為未給而沿用伺服器端之opt.whOpt.mode
  *
  * 停止：server.stop()先令等候出圖者與其後到達之請求得503(code為stopping)，等執行中之出圖全部完成並回覆後，才關閉常駐瀏覽器釋放資源；
+ * 同行程有多個服務時共用同一常駐瀏覽器，由最後一個停止者關閉，停止其中之一不影響其他服務之出圖(同行程另以WHc2png之alive模式直接出圖者不計入，最後一個服務停止時其進行中之出圖會失敗)；
  * 故可能等到單一出圖之執行上限，約為retry×(timeout+25秒)+5秒×(retry-1)，預設約265秒，首次出圖正在下載瀏覽器時更久(下載不受whOpt.timeout限制)，且不受server.stop({ timeout })之timeout限制；
  * 要縮短者調低opt.whOpt.timeout或opt.whOpt.retry，並於啟動服務前先以w-html2png之ensureBins()取得瀏覽器；停止後可再以同一server呼叫server.start()，但有以server.route直接加入之路由者會拋錯(見回傳值之說明)
  *
@@ -110,7 +119,7 @@ let genStartError = (err) => {
  *
  * 成功回200與{ b64: 'data:image/png;base64, …' }，whOpt有被忽略之鍵時另有ignoredWhOpt；
  * 請求進到服務後之失敗回4xx或5xx與{ err, code }(以chunked送出超過maxBytes之本體，與本體逾時未送完者除外，兩者直接關閉連線而沒有回覆)，err為固定訊息(不含例外原文與輸入值)，whOpt有被忽略之鍵而於檢查opt或出圖時失敗者另有data.ignoredWhOpt；code為：
- * 400 badRequest(本體、Cookie標頭或請求目標之格式不合)、invalidBody(本體不是物件)、invalidWhOpt(whOpt為無法解析之JSON5字串)、invalidOpt(opt無效)；
+ * 400 badRequest(本體、Cookie標頭或請求目標之格式不合)、invalidBody(本體不是物件)、invalidWhOpt(whOpt為無法解析之JSON5字串)、invalidOpt(opt無效，或網頁內沒有畫出圖表)；
  * 401 unauthorized(未通過驗證)；403 badHost(Host標頭不合)、badOrigin(來源不允許)、undeclared(路由未經server.app.gate.route加入)；404 notFound(未知路徑或方法)；
  * 408 bodyTimeout(本體未於180秒內收完)；413 bodyTooLarge(本體超過opt.maxBytes)；415 badMediaType(不支援之內容型別)；
  * 500 drawFailed(出圖失敗，原因只在伺服器端紀錄)、handlerError(其他未預期之錯誤)；503 busy(等候數已滿)、queueTimeout(等候逾時)、stopping(服務停止中)、unavailable(整個請求逾時)。HTTP語法不合、HTTP/1.1而沒有Host標頭、標頭過長、Expect標頭之值不認得者，由Node直接回400或417，沒有JSON本文，也沒有紀錄
@@ -130,7 +139,7 @@ let genStartError = (err) => {
  * @param {Integer} [opt.maxConcurrent=2] 輸入同時出圖數上限整數，須為1至4294967295，依主機記憶體設定，給了而無效取預設，預設2
  * @param {Integer} [opt.maxQueue=50] 輸入等候出圖之請求數上限整數，須為0至4294967295，0為不等候，已滿時回503(code為busy)，給了而無效取預設，預設50
  * @param {Integer} [opt.queueTimeoutMs=60000] 輸入等候開始出圖之最長時間毫秒整數，須為1至2147483647，逾時回503(code為queueTimeout)且不出圖，給了而無效取預設，預設60000
- * @param {Object} [opt.whOpt={}] 輸入伺服器端之繪圖設定物件(同WHc2png之whOpt)，須為一般物件，給了而非一般物件或其屬性無法讀取時同步拋出Error('invalid opt.whOpt: must be a readable object')，於起動時取一次副本，其後改寫所給之物件不影響服務，可含executablePath、retry、timeout、writeError、fdErr等，request之白名單鍵會覆蓋同名鍵，預設{}
+ * @param {Object} [opt.whOpt={}] 輸入伺服器端之繪圖設定物件(同WHc2png之whOpt)，須為一般物件，給了而非一般物件或其屬性無法讀取時同步拋出Error('invalid opt.whOpt: must be a readable object')，於起動時取一次副本，其後改寫所給之物件與其內之陣列不影響服務，可含executablePath、retry、timeout、writeError、fdErr等，request之白名單鍵會覆蓋同名鍵，預設{}
  * @param {Number} [opt.whOpt.timeout=60000] 輸入單次出圖(每次嘗試)之允許時長毫秒數，見WHc2png之whOpt.timeout，於本服務未給或無效時取60000(WHc2png本身未給時為不限時)，須更久才能出圖者(如等候外部資源)由此調高，請求端給了會被忽略，預設60000
  * @param {Boolean} [opt.debug=false] 輸入是否於給了而無效改用預設之鍵(apiName、host、checkTimeoutMs、logDetail、funLog、maxBytes、maxConcurrent、maxQueue、queueTimeoutMs)輸出警告布林值，須恰為true才生效，警告為固定詞彙(不含輸入值)，同一鍵每個行程只警告一次，預設false
  * @param {Boolean} [opt.logDetail=false] 輸入伺服器端紀錄是否輸出例外本身布林值，預設只輸出不含例外文字之摘要，給了而無效取預設，預設false
@@ -173,13 +182,21 @@ function WHc2pngServer(opt) {
         if (!isPlainObj(v)) {
             return false
         }
-        whOptServer = { ...v } //存取器拋錯時由rd.strict視為無效
+        whOptServer = cloneData(v, { keepInstance: true }) //連同內層陣列複製, 函數與類別實例(如URL)沿用原物件; 存取器拋錯時由rd.strict視為無效
         return true
     }, 'a readable object')
 
+    //rdWh, 讀whOptServer之自有屬性(帳本R23), 不沿原型鏈
+    let rdWh = getOptReader('w-hc2png WHc2pngServer', whOptServer, { name: 'opt.whOpt', nested: true })
+
     //timeout, 服務之每次出圖須有時限(帳本R33), 未給或無效者補上; WHc2png本身不補(帳本R18)
-    if (!isenum(whOptServer.timeout, { gt: 0, max: 2147483647 })) {
+    if (!isenum(rdWh.read('timeout'), { gt: 0, max: 2147483647 })) {
         whOptServer.timeout = serverLimits.draw
+    }
+
+    //mode, 服務長駐預設alive重用常駐瀏覽器省去每次啟閉開銷, 未給或無效者補上(帳本R12)
+    if (!isMode(rdWh.read('mode'))) {
+        whOptServer.mode = 'alive'
     }
 
     //token, verify, allowedOrigins, allowedHosts, 安全相關之鍵(帳本R14, R35): 值是否有效由關卡判定, 故一律通過;
@@ -243,8 +260,11 @@ function WHc2pngServer(opt) {
             throw gate.genFail('invalidBody', 400, 'invalid body: must be an object')
         }
 
+        //rdBody, 讀請求本體之自有欄位(帳本R24), 不沿原型鏈
+        let rdBody = getOptReader('w-hc2png WHc2pngServer', data, { name: 'body', nested: true })
+
         //若傳入whOpt是string得轉回object, 無法解析時拋固定訊息(帳本R25, V20: 不帶輸入片段)
-        let whOpt = get(data, 'whOpt', null)
+        let whOpt = rdBody.read('whOpt')
         if (isestr(whOpt)) {
             try {
                 whOpt = JSON5.parse(whOpt)
@@ -259,15 +279,15 @@ function WHc2pngServer(opt) {
             whOpt = {}
         }
 
-        //whOptUse, 以伺服器端設定為底, request只採白名單鍵, 其餘忽略並記錄(帳本R12)
+        //whOptUse, 以伺服器端設定為底, request只採白名單鍵, 其餘忽略並記錄(帳本R12); mode無效者視為未給, 沿用伺服器端之設定
         let whOptUse = { ...whOptServer }
         let ignoredWhOpt = []
         for (let k of Object.keys(whOpt)) {
-            if (keysWhOptReq.includes(k)) {
-                whOptUse[k] = whOpt[k]
-            }
-            else {
+            if (!keysWhOptReq.includes(k)) {
                 ignoredWhOpt.push(k)
+            }
+            else if (k !== 'mode' || isMode(whOpt[k])) {
+                whOptUse[k] = whOpt[k]
             }
         }
         if (ignoredWhOpt.length > 0) {
@@ -277,21 +297,16 @@ function WHc2pngServer(opt) {
             })
         }
 
-        //mode, 服務長駐預設alive重用常駐瀏覽器省去每次啟閉開銷, 呼叫端有指定則尊重其設定
-        if (!isestr(get(whOptUse, 'mode'))) {
-            whOptUse.mode = 'alive'
-        }
-
         //extra, 有被忽略之鍵才列出: 成功者於最外層, 失敗者於data
         let extra = ignoredWhOpt.length > 0 ? { ignoredWhOpt } : {}
 
         //WHc2png, 取得名額後才出圖; width、height、scale原樣轉給WHc2png, 未給、null或無效者由WHc2png取其預設(帳本R24, 預設之單一來源為WHc2png)
         let b64 = await queue.run(req, async () => {
             try {
-                return await WHc2png(get(data, 'width'), get(data, 'height'), get(data, 'scale'), get(data, 'opt', null), whOptUse)
+                return await WHc2png(rdBody.read('width'), rdBody.read('height'), rdBody.read('scale'), rdBody.read('opt'), whOptUse)
             }
             catch (err) {
-                if (get(err, 'code') === 'E_INVALID_OPT') { //只看code, 不看訊息文字; 其訊息為本套件之固定訊息
+                if (err instanceof Error &amp;&amp; Object.prototype.hasOwnProperty.call(err, 'code') &amp;&amp; err.code === 'E_INVALID_OPT') { //只看code, 不看訊息文字; 其訊息為本套件之固定訊息
                     throw gate.genFail('invalidOpt', 400, err.message, { data: extra })
                 }
                 throw gate.genFail('drawFailed', 500, 'can not generate png', { data: extra, cause: err })
@@ -356,10 +371,18 @@ function WHc2pngServer(opt) {
             queue.open()
         })
 
+        //onPostStart, 監聽成功後、處理任何請求之前登記為執行中(帳本R34); 啟動失敗者不會到此
+        server.ext('onPostStart', () => {
+            servers.add(server)
+        })
+
         //onPreStop, 先等執行中之出圖完成才關閉alive模式之常駐瀏覽器(帳本R34): WHc2png.close()不等使用中之出圖, 先關閉會使其失敗
+        //等候期間仍登記為執行中, 等到後才取消並當下判定是否為最後一個: 其間他服務停止者不會關閉本服務仍在使用之瀏覽器, 其間啟動者亦計入; 未登記者(重複停止)不關閉
         server.ext('onPreStop', async () => {
             await queue.stop()
-            await WHc2png.close()
+            if (servers.delete(server) &amp;&amp; servers.size === 0) {
+                await WHc2png.close()
+            }
         })
 
         //start
@@ -396,7 +419,7 @@ export default WHc2pngServer
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 28 2026 07:43:06 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 30 2026 04:07:42 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

@@ -86,7 +86,7 @@
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WHc2png.mjs.html">WHc2png.mjs</a>, <a href="WHc2png.mjs.html#line248">line 248</a>
+        <a href="WHc2png.mjs.html">WHc2png.mjs</a>, <a href="WHc2png.mjs.html#line317">line 317</a>
     </li></ul></dd>
     
 
@@ -133,7 +133,7 @@
 
     <h5 class="h5-examples">Example</h5>
     
-    <pre class="prettyprint"><code>function genPlotHtml(fp, b64) {    let h = `&lt;html>    &lt;head>&lt;/head>    &lt;body>        &lt;img style="border:1px dashed #ddd;" src="data:image/png;base64, {b64}">    &lt;/body>&lt;/html>    `    h = h.replace('{b64}', b64)    fs.writeFileSync(fp, h, 'utf8')}async function testa() {    let width = 500    let height = 400    let scale = 3    let opt = {        title: {            text: 'Logarithmic axis demo'        },        xAxis: {            tickInterval: 1,            type: 'logarithmic',            accessibility: {                rangeDescription: 'Range: 1 to 10'            }        },        yAxis: {            type: 'logarithmic',            minorTickInterval: 0.1,            accessibility: {                rangeDescription: 'Range: 0.1 to 1000'            }        },        tooltip: {            headerFormat: '&lt;b>{series.name}&lt;/b>&lt;br />',            pointFormat: 'x = {point.x}, y = {point.y}'        },        series: [{            data: [1, 2, 4, 8, 16, 32, 64, 128, 256, 512],            pointStart: 1        }]    }    let b64 = await WHc2png(width, height, scale, opt)    // console.log('b64', b64)    // fs.writeFileSync('./test-scla.b64', b64)    genPlotHtml('./test-scla.html', b64)    console.log('finish')}testa()    .catch((err) => {        console.log(err)    })async function testb() {    let width = 500    let height = 400    let scale = 3    let cOpt = `    let ds = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512]    for (let i = 0; i &lt; ds.length; i++) {        ds[i] = Math.sin(ds[i]/360*Math.PI)    }    let opt = {        title: {            text: 'Logarithmic axis demo'        },        xAxis: {            tickInterval: 1,            type: 'logarithmic',            accessibility: {                rangeDescription: 'Range: 1 to 10'            }        },        yAxis: {            type: 'logarithmic',            minorTickInterval: 0.1,            accessibility: {                rangeDescription: 'Range: 0.1 to 1000'            }        },        tooltip: {            headerFormat: '&lt;b>{series.name}&lt;/b>&lt;br />',            pointFormat: 'x = {point.x}, y = {point.y}'        },        series: [{            data: ds,            pointStart: 1        }]    }    `    let whOpt = {}    let b64 = await WHc2png(width, height, scale, cOpt, whOpt)    // console.log('b64', b64)    fs.writeFileSync('./test-sclb.b64', b64)    genPlotHtml('./test-sclb.html', b64)    console.log('finish')}testb()    .catch((err) => {        console.log(err)    })</code></pre>
+    <pre class="prettyprint"><code>function genPlotHtml(fp, b64) {    let h = `&lt;html>    &lt;head>&lt;/head>    &lt;body>        &lt;img style="border:1px dashed #ddd;" src="data:image/png;base64, {b64}">    &lt;/body>&lt;/html>    `    h = h.replace('{b64}', b64)    fs.writeFileSync(fp, h, 'utf8')}async function testa() {    let width = 500    let height = 400    let scale = 3    let opt = {        title: {            text: 'Logarithmic axis demo'        },        xAxis: {            tickInterval: 1,            type: 'logarithmic',            accessibility: {                rangeDescription: 'Range: 1 to 10'            }        },        yAxis: {            type: 'logarithmic',            minorTickInterval: 0.1,            accessibility: {                rangeDescription: 'Range: 0.1 to 1000'            }        },        tooltip: {            headerFormat: '&lt;b>{series.name}&lt;/b>&lt;br />',            pointFormat: 'x = {point.x}, y = {point.y}'        },        series: [{            data: [1, 2, 4, 8, 16, 32, 64, 128, 256, 512],            pointStart: 1        }]    }    let b64 = await WHc2png(width, height, scale, opt)    // console.log('b64', b64)    // fs.writeFileSync('./test-scla.b64', b64)    genPlotHtml('./test-scla.html', b64)    console.log('finish')}testa()    .catch((err) => {        console.log(err)    })async function testb() {    let width = 500    let height = 400    let scale = 3    //opt為字串時, 於網頁內執行而須自行宣告opt, 可含函數    let cOpt = `    let ds = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512]    for (let i = 0; i &lt; ds.length; i++) {        ds[i] = Math.sin(ds[i]/360*Math.PI)    }    let opt = {        title: {            text: 'Logarithmic axis demo'        },        xAxis: {            tickInterval: 1,            type: 'logarithmic',            accessibility: {                rangeDescription: 'Range: 1 to 10'            }        },        yAxis: {            type: 'logarithmic',            minorTickInterval: 0.1,            accessibility: {                rangeDescription: 'Range: 0.1 to 1000'            }        },        tooltip: {            headerFormat: '&lt;b>{series.name}&lt;/b>&lt;br />',            pointFormat: 'x = {point.x}, y = {point.y}'        },        plotOptions: {            series: {                dataLabels: {                    enabled: true,                    formatter: function() {                        return this.y.toFixed(3)                    }                }            }        },        series: [{            data: ds,            pointStart: 1        }]    }    `    let whOpt = {}    let b64 = await WHc2png(width, height, scale, cOpt, whOpt)    // console.log('b64', b64)    fs.writeFileSync('./test-sclb.b64', b64)    genPlotHtml('./test-sclb.html', b64)    console.log('finish')}testb()    .catch((err) => {        console.log(err)    })</code></pre>
 
 
 
@@ -200,7 +200,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入圖片原始寬度數字，單位px，須為1至20000(數字字串亦可)，未給或給了而無效(非有效數字、小於1、超過上限)時取預設，預設700</p></td>
+            <td class="description last"><p>輸入圖片原始寬度數字，單位px，須為1至20000(數字字串亦可)，小數四捨五入為整數，未給或給了而無效(非有效數字、小於1、超過上限)時取預設，預設700</p></td>
         </tr>
 
     
@@ -240,7 +240,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入圖片原始高度數字，單位px，須為1至20000(數字字串亦可)，未給或給了而無效(非有效數字、小於1、超過上限)時取預設，預設400</p></td>
+            <td class="description last"><p>輸入圖片原始高度數字，單位px，須為1至20000(數字字串亦可)，小數四捨五入為整數，未給或給了而無效(非有效數字、小於1、超過上限)時取預設，預設400</p></td>
         </tr>
 
     
@@ -280,7 +280,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入欲將圖片放大比例數字，須大於0且至多10(數字字串亦可)，未給或給了而無效(非有效數字、不大於0、超過上限)時取預設，預設3；各自取值後，若輸出像素總量(width×scale)×(height×scale)超過64000000(如8000×8000)，則三者皆取預設(輸出2100×1200)</p></td>
+            <td class="description last"><p>輸入欲將圖片放大比例數字，須大於0且至多10(數字字串亦可)，未給或給了而無效(非有效數字、不大於0、超過上限)時取預設，預設3；各自取值後，若輸出像素總量(width×scale)×(height×scale)超過64000000(如8001×8000，恰為上限之8000×8000照用)，則三者皆取預設(輸出2100×1200)</p></td>
         </tr>
 
     
@@ -323,7 +323,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入Highcharts設定物件或字串，可給予iife執行程式碼直接回傳Highcharts設定物件，給予字串時為於網頁內執行之程式碼，須自行宣告opt且不得含字面之「&lt;/script&gt;」，空物件為有效(以Highcharts之預設繪製無數據之圖)，給了而非物件亦非非空字串(null、空字串、數字、陣列等)即reject，預設{}</p></td>
+            <td class="description last"><p>輸入Highcharts設定物件或字串：給予物件時依JSON傳入網頁，函數與值為undefined之成員不傳入(陣列內者成為null)，需要函數(如formatter)者改給字串，空物件為有效(以Highcharts之預設繪製無數據之圖)；給予字串時為於網頁內執行之程式碼，須自行宣告opt為設定物件(如let opt = { … }，只寫出或回傳設定物件而未宣告opt者無效)且不得含字面之「&lt;/script&gt;」；未給或null取預設，其餘(空字串、數字、陣列等)即reject；網頁內沒有畫出圖表者(字串之語法錯誤、執行時拋錯、未宣告opt、opt不是物件，或圖表種類未包含於所注入之Highcharts等)依whOpt.retry重試後reject，預設{}</p></td>
         </tr>
 
     
@@ -905,7 +905,7 @@
 
         
 <div class="param-desc">
-    <p>回傳Promise，resolve為回傳base64圖片，reject為本套件之Error(帶code，訊息固定且不含輸入值)或來自w-html2png之錯誤訊息字串(原樣交出)；本套件之Error有四種：whOpt給了而非可讀取之一般物件時code為'E_INVALID_WHOPT'、訊息為'invalid whOpt: must be a readable object'(先於其他檢查)，opt給了而非物件亦非非空字串時code為'E_INVALID_OPT'、訊息為'invalid opt: must be an object or a non-empty string of JavaScript code'，opt為物件而無法序列化成JSON(循環參照、含BigInt等)時code為'E_INVALID_OPT'、訊息為'invalid opt: must be serializable to JSON'，讀取本套件相依之highcharts失敗時code為'E_READ_HIGHCHARTS'、訊息為'can not read highcharts'</p>
+    <p>回傳Promise，resolve為回傳base64圖片，reject為本套件之Error(帶code，訊息固定且不含輸入值)或來自w-html2png之錯誤訊息字串(原樣交出)；本套件之Error有五種：whOpt給了而非可讀取之一般物件時code為'E_INVALID_WHOPT'、訊息為'invalid whOpt: must be a readable object'(先於其他檢查)，opt給了而非物件亦非非空字串時code為'E_INVALID_OPT'、訊息為'invalid opt: must be an object or a non-empty string of JavaScript code'，opt為物件而無法序列化成JSON(循環參照、含BigInt等)時code為'E_INVALID_OPT'、訊息為'invalid opt: must be serializable to JSON'，網頁內沒有畫出圖表時code為'E_INVALID_OPT'、訊息為'invalid opt: must draw a chart'，讀取本套件相依之highcharts失敗時code為'E_READ_HIGHCHARTS'、訊息為'can not read highcharts'</p>
 </div>
 
 
@@ -964,7 +964,7 @@
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 28 2026 07:43:06 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 30 2026 04:07:42 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
