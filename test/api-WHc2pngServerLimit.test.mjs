@@ -1,14 +1,15 @@
 import zlib from 'zlib'
 import assert from 'assert/strict'
 import { makeServerCopy, makeLogs, withConsole, ask, rawAsk } from './tools/serverCopy.mjs'
+import pageOpt from './tools/pageOpt.mjs'
 
 
 //排程第1531項: 轉圖服務之出圖名額、時限與停止(埠9046-9049); 以src副本搭配替身w-html2png, 出圖之開始與完成由測試控制, 不起瀏覽器
 //帳本R32: 同時出圖數、等候數與等候時間皆有上限; 請求端於等候中離開即讓出, 出圖中離開者照常跑完才讓出
 //帳本R33: 本體時限 < 整個請求之時限 < 連線時限; 每次出圖皆有時限, 未給者由服務補60000
-//帳本R34: 停止服務時等候者與新請求得503, 執行中之出圖完成後才關閉常駐瀏覽器; 停止後可再起動
+//帳本R34: 停止服務時等候者與新請求得503, 執行中之出圖完成後才關閉常駐瀏覽器; 停止後可再起動; 同行程有多個服務者, 最後一個停止者才關閉常駐瀏覽器
 //等候以事件同步: 請求皆帶被忽略之鍵, 其紀錄於取得名額前同步輸出, 故logs.entered(n)即第n個請求已在執行或已進入等候
-//例外只有兩處以固定時間: 停止逾5秒之案(須超過hapi stop預設之5000毫秒), 與逾時後補完本體之案(請求端沒有事件可得知時限已到)
+//例外只有三處以固定時間: 停止逾5秒之案(須超過hapi stop預設之5000毫秒), 逾時後補完本體之案(請求端沒有事件可得知時限已到), 與停止須等瀏覽器關閉之案(觀察「尚未完成」)
 
 
 let PORT_QUEUE = 9046
@@ -68,7 +69,7 @@ describe(`api-WHc2pngServerLimit`, function() {
 
     //ids, 各次出圖之請求編號, 依開始順序
     function ids(cp) {
-        return cp.stub.jobs().map((job) => Number(job.whOpt.execJsPost[0].match(/let opt=\{"id":(\d+)\};/)[1]))
+        return cp.stub.jobs().map((job) => JSON.parse(pageOpt(job.whOpt).json).id)
     }
 
     //=== 名額 ===
@@ -457,9 +458,149 @@ describe(`api-WHc2pngServerLimit`, function() {
         assert.equal(copy.stub.st.closes, 2)
     })
 
+    //withServices, 執行fn({ start, stop }): start(port)起動一個服務, stop(server)停止之; 結束後(含斷言失敗時)放行全部出圖, 等進行中之停止完成, 再停止所起之各服務(重複停止者無妨)
+    async function withServices(fn) {
+        let servers = []
+        let pms = []
+        let start = async (port) => {
+            let server = await copy.startCopy({ port, host: HOST, verify: () => true })
+            servers.push(server)
+            return server
+        }
+        let stop = (server) => {
+            let pm = server.stop()
+            pms.push(pm)
+            return pm
+        }
+        try {
+            await fn({ start, stop })
+        }
+        finally {
+            copy.stub.release()
+            await Promise.allSettled(pms)
+            for (let server of servers) {
+                await server.stop()
+            }
+        }
+    }
+
+    //draw, 送出一個以常駐瀏覽器出圖之請求; resolve為[狀態碼, 本文]
+    function draw(port) {
+        return ask(port, { body: { opt: { id: 1 } } }).then((r) => [r.status, r.text])
+    }
+
+    //Q10(R34): 停止其中一個服務不影響另一個進行中之出圖, 最後一個停止時才關閉常駐瀏覽器
+    it(`should keep the browser for a service that is still running when another one stops `, async function() {
+        await withServices(async ({ start, stop }) => {
+            let a = await start(PORT_STOP)
+            let b = await start(PORT_SLOW)
+            copy.stub.hold()
+            let pm = draw(PORT_SLOW)
+            await copy.stub.started(1)
+            await stop(a)
+            assert.equal(copy.stub.st.closes, 0, 'the other service is running')
+            copy.stub.jobs()[0].resolve('STUB')
+            assert.deepEqual(await pm, [200, TEXT_OK])
+            await stop(b)
+            assert.equal(copy.stub.st.closes, 1, 'the last service is stopped')
+        })
+        assert.equal(copy.stub.st.closes, 1, 'stopping again does not close again')
+    })
+
+    //Q11(R34): 二個服務同時停止者, 閒置之一方不關閉另一方仍在使用之瀏覽器
+    it(`should wait for the drawing of another service when both stop at the same time `, async function() {
+        await withServices(async ({ start, stop }) => {
+            let a = await start(PORT_STOP)
+            let b = await start(PORT_SLOW)
+            copy.stub.hold()
+            let pm = draw(PORT_SLOW)
+            await copy.stub.started(1)
+            let pmB = stop(b)
+            await stop(a)
+            assert.equal(copy.stub.st.closes, 0, 'the drawing is still running')
+            copy.stub.jobs()[0].resolve('STUB')
+            assert.deepEqual(await pm, [200, TEXT_OK])
+            await pmB
+            assert.equal(copy.stub.st.closes, 1)
+        })
+    })
+
+    //Q12(R34): 停止途中(等執行中之出圖)另有服務啟動者, 停止完成時不關閉瀏覽器
+    it(`should keep the browser when another service starts while one is stopping `, async function() {
+        await withServices(async ({ start, stop }) => {
+            let a = await start(PORT_STOP)
+            copy.stub.hold()
+            let pm = draw(PORT_STOP)
+            await copy.stub.started(1)
+            let pmA = stop(a)
+            let b = await start(PORT_SLOW)
+            copy.stub.release()
+            assert.deepEqual(await pm, [200, TEXT_OK])
+            await pmA
+            assert.equal(copy.stub.st.closes, 0)
+            assert.deepEqual(await draw(PORT_SLOW), [200, TEXT_OK])
+            await stop(b)
+            assert.equal(copy.stub.st.closes, 1)
+        })
+    })
+
+    //Q13(R34): 啟動失敗者不計入執行中之服務, 亦不關閉他服務之瀏覽器; 停止後再啟動而失敗者亦同
+    it(`should not count a service that fails to start `, async function() {
+        await withServices(async ({ start, stop }) => {
+            let a = await start(PORT_STOP)
+            let b = await start(PORT_SLOW)
+            await assert.rejects(start(PORT_SLOW), { code: 'EADDRINUSE' })
+            assert.equal(copy.stub.st.closes, 0)
+            await stop(a)
+            a.settings.port = PORT_SLOW
+            await assert.rejects(a.start(), { code: 'EADDRINUSE' })
+            await stop(a)
+            assert.equal(copy.stub.st.closes, 0, 'only b is running')
+            await stop(b)
+            assert.equal(copy.stub.st.closes, 1, 'no other service is counted')
+        })
+    })
+
+    //Q14(R34): 重複停止只計一次; 停止後再啟動者重新計入
+    it(`should count a service once when it is stopped twice and again when it is started again `, async function() {
+        await withServices(async ({ start, stop }) => {
+            let a = await start(PORT_STOP)
+            let b = await start(PORT_SLOW)
+            await stop(a)
+            await stop(a)
+            assert.equal(copy.stub.st.closes, 0, 'stopped twice, the other service is running')
+            assert.deepEqual(await draw(PORT_SLOW), [200, TEXT_OK])
+            await a.start()
+            await stop(b)
+            assert.equal(copy.stub.st.closes, 0, 'started again')
+            assert.deepEqual(await draw(PORT_STOP), [200, TEXT_OK])
+            await stop(a)
+            assert.equal(copy.stub.st.closes, 1)
+        })
+    })
+
+    //Q15(R34): 停止於常駐瀏覽器關閉完成後才完成
+    it(`should not finish stopping before the browser is closed `, async function() {
+        await withServices(async ({ start, stop }) => {
+            let a = await start(PORT_STOP)
+            let isStopped = false
+            let early = null
+            copy.stub.st.onClose = async () => { //關閉期間觀察停止是否已完成: 正確者須等關閉, 故一律等滿觀察時間
+                await Promise.race([pm, new Promise((resolve) => setTimeout(resolve, 500))])
+                early = isStopped
+            }
+            let pm = stop(a).then(() => {
+                isStopped = true
+            })
+            await pm
+            assert.equal(early, false)
+            assert.equal(copy.stub.st.closes, 1)
+        })
+    })
+
     //=== 時限 ===
 
-    //T1(R33): 三個時限之值, 且整個請求之時限小於連線時限(否則先斷線而沒有回覆)
+    //T1(R33):三個時限之值, 且整個請求之時限小於連線時限(否則先斷線而沒有回覆)
     it(`should set the time limits of the route `, async function() {
         await withServer(copy, { port: PORT_TIME }, (server) => {
             let { timeout, payload } = server.table()[0].settings

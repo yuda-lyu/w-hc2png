@@ -7,7 +7,6 @@ import WHtml2png from 'w-html2png'
 import fsEnsureBinsBudget from 'wsemi/src/fsEnsureBinsBudget.mjs'
 import {
     MANIFEST_REL,
-    CHROME_PARALLEL_FACTOR,
     CHROME_ACQUIRE_OPT,
     CHROME_BUDGET_MS,
     chromeBudgetMs,
@@ -26,7 +25,7 @@ import { isWindows, runNode } from './tools/child.mjs'
 //帳本R19: 測試取得w-html2png自帶chrome(約402MB)須集中、取得處時限對齊下載預算、跨程序只下載一次(平行時各檔不各自下載)
 //  (a) 唯一取得點為test/tools/chromeExe.mjs, 其他測試檔與工具不得呼叫WHtml2png.ensureBins或fsEnsureBins; chromeExe.mjs自身只經公開入口WHtml2png.ensureBins取得, 不另以fsEnsureBins先行取得(無seed)
 //  (b) 凡使用chrome之測試檔(含未給executablePath、出圖時隱式取得者)於before呼叫getChromeExe(this)或getChromeInfo(this), 先於任何使用
-//  (c) 取得處之hook時限為CHROME_BUDGET_MS = fsEnsureBinsBudget(依w-html2png之清單, 與取得同一份選項CHROME_ACQUIRE_OPT)×CHROME_PARALLEL_FACTOR(並行取兩倍), 不自寫算式, 不沿用--timeout 180000; 傳給下載之每檔上限不短於wsemi之預設
+//  (c) 取得處之hook時限為CHROME_BUDGET_MS = fsEnsureBinsBudget(依w-html2png之清單, 與取得同一份選項CHROME_ACQUIRE_OPT)以concurrent: true求得者(並行之最壞預算, 不自乘), 不自寫算式, 不沿用--timeout 180000; 傳給下載之每檔上限不短於wsemi之預設
 //  (d) 跨程序只下載一次經公開入口即成立(w-html2png之dist內嵌帶鎖之wsemi fsEnsureBins): 本檔守門其dist含鎖之程式, 並以真實子行程並行經共用工具取得, 以onTrace事件(judgeTrace)判讀; 全套之驗收以W_HC2PNG_CHROME_TRACE與test/tools/chromeTrace.mjs為準, 不以耗時判斷
 //  (e) 不靠--require之全域前置, 不改scripts.test
 //本檔之案不下載chrome, 唯一例外為下方「concurrent acquisition」: 子行程經共用工具取得(快取命中只校驗; 快取為空時由其中一方下載一次, 為只下載一次之實證); 其餘取得以替身驗證接線, 真實取得亦由其他測試檔之before實跑(接縫不用替身)
@@ -205,12 +204,11 @@ describe(`unit-chromeAcquire`, function() {
             ])
         })
 
-        //R19(c)/規格E5-3: 預算 = wsemi fsEnsureBinsBudget(單一取得預算, 與鎖之上限同一算式) × CHROME_PARALLEL_FACTOR(並行取兩倍); 清單與選項(totalMs、鏡像)皆傳入該函數, 不自寫算式
-        it(`should derive the budget from fsEnsureBinsBudget times the parallel factor `, function() {
-            //規格: 並行時最壞要先等他方一個預算、他方失敗才自行取得一個預算, 取兩倍(literal 2, 不引用被測之常數以免自我參照)
-            assert.strict.equal(CHROME_PARALLEL_FACTOR, 2)
+        //R19(c)/規格E5-3: 預算 = wsemi fsEnsureBinsBudget(單一取得預算, 與鎖之上限同一算式), 以concurrent: true計入並行之最壞情形; 清單與選項(totalMs、鏡像)皆傳入該函數, 不自寫算式
+        it(`should derive the budget from fsEnsureBinsBudget for concurrent acquisition `, function() {
             let base = { pkgRoot: '.', offline: false }
-            //不同之選項(T、鏡像、預設)皆須與「兩倍 × wsemi預算函數」逐位相同(不含wsemi內部常數之字面值, 內部值改變時不使本案誤紅)
+            //規格: 並行時最壞要先等他方一個預算、他方失敗才自行取得一個預算, 故為單一預算之兩倍
+            //不同之選項(T、鏡像、預設)皆須與「兩倍 × wsemi預算函數之單一預算」逐位相同(不含wsemi內部常數之字面值, 內部值改變時不使本案誤紅)
             let opts = [{ ...base, mirror: '', totalMs: 1000 }, { ...base, mirror: './mirror', totalMs: 1000 }, { ...base, mirror: './mirror', totalMs: 2500 }, { ...base, mirror: '' }]
             for (let opt of opts) {
                 assert.strict.equal(chromeBudgetMs(SYNTH_MANIFEST, opt), 2 * fsEnsureBinsBudget(SYNTH_MANIFEST, opt))
@@ -254,7 +252,7 @@ describe(`unit-chromeAcquire`, function() {
             assert.ok(manifestChrome(manifest).downloads >= 1, 'bundle chrome has no download in the manifest')
             let one = fsEnsureBinsBudget(manifest, { ...CHROME_ACQUIRE_OPT, pkgRoot: root })
             assert.ok(one > 0, `single acquisition budget ${one}`)
-            assert.strict.equal(CHROME_BUDGET_MS, CHROME_PARALLEL_FACTOR * one)
+            assert.strict.equal(CHROME_BUDGET_MS, 2 * one)
         })
 
         //R19(c): 傳給下載之每檔上限不短於wsemi之預設(以預算比較: 取得端之選項所得預算不小於未給任何選項者; 給了較短之totalMs即轉紅)

@@ -3,12 +3,15 @@ import util from 'util'
 import assert from 'assert/strict'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import { LABEL_IGNORED, makeServerCopy, makeLogs, withConsole, ask, rawAsk, connectable } from './tools/serverCopy.mjs'
+import pageOpt from './tools/pageOpt.mjs'
+import { failWait } from './tools/pageWait.mjs'
 
 
 //排程第1531、1538項: 轉圖服務之驗證、來源、本體上限與失敗回覆(埠9040-9044); 以src副本搭配替身w-html2png, 不起瀏覽器
 //帳本R31: 請求一律經關卡(w-serv-gate): token、verify於讀本體前驗證, 都未給者放行並於啟動時提示; 失敗回覆一律為{ err, code[, data] }
 //帳本R14: 來源由allowedOrigins決定, 不允許者403且不出圖; opt.cors只收origin以外之設定
 //帳本R35: 安全相關之鍵給了而無效、存取器拋錯者同步拋錯, 不可變成不驗證或允許任意來源
+//帳本R12、R23、R24: 伺服器端之opt.whOpt於起動時取副本(含內層陣列); 請求欄位只讀自有者; 請求之mode無效者視為未給
 //帳本R25、R26: 出圖失敗之原文只在伺服器端紀錄; 被忽略之鍵之紀錄有數量與長度上限
 //名額、時限與停止見api-WHc2pngServerLimit.test.mjs
 
@@ -46,6 +49,7 @@ let TEXT_MEDIA_TYPE = '{"err":"unsupported media type","code":"badMediaType"}'
 let TEXT_INVALID_BODY = '{"err":"invalid body: must be an object","code":"invalidBody"}'
 let TEXT_INVALID_WHOPT = '{"err":"invalid whOpt: must be a valid JSON5 text","code":"invalidWhOpt"}'
 let TEXT_INVALID_OPT = '{"err":"invalid opt: must be an object or a non-empty string of JavaScript code","code":"invalidOpt"}'
+let TEXT_NO_CHART = '{"err":"invalid opt: must draw a chart","code":"invalidOpt"}'
 let TEXT_DRAW_FAILED = '{"err":"can not generate png","code":"drawFailed"}'
 
 
@@ -57,6 +61,22 @@ function throwing(key, o = {}) {
             throw new Error('zqx-secret')
         },
     })
+}
+
+
+//withInherited, 於Object.prototype暫時加上keys(不可列舉)執行fn, 使各物件皆有這些繼承而來之屬性; 結束即移除
+async function withInherited(keys, fn) {
+    for (let k of Object.keys(keys)) {
+        Reflect.defineProperty(Object.prototype, k, { value: keys[k], configurable: true, writable: true, enumerable: false })
+    }
+    try {
+        return await fn()
+    }
+    finally {
+        for (let k of Object.keys(keys)) {
+            delete Object.prototype[k]
+        }
+    }
 }
 
 
@@ -115,6 +135,11 @@ describe(`api-WHc2pngServerGate`, function() {
         return copy.stub.jobs().length
     }
 
+    //settingOf, 數值鍵實際生效之值: maxBytes取自路由, 其餘取自服務交給出圖名額與關卡之設定
+    function settingOf(server, key) {
+        return key === 'maxBytes' ? server.table()[0].settings.payload.maxBytes : copy.settings()[key]
+    }
+
     //gatesOf, 服務宣告之權限表, 如{ 'POST /api': 'login' }
     function gatesOf(server) {
         return Object.fromEntries(server.app.gate.table().map((row) => [`${row.method} ${row.path}`, row.gate]))
@@ -154,7 +179,7 @@ describe(`api-WHc2pngServerGate`, function() {
             let c2 = await withConsole(() => withServer({ port: PORT_OPT, ...o, funLog: logs.funLog }, () => ask(PORT_OPT, { body: BODY })))
             assert.equal(c2.r.status, 200, label)
             assert.deepEqual(c2.lines, [`log: Server running at: http://${HOST}:${PORT_OPT}`], label)
-            assert.deepEqual(logs.events.map((e) => [e.label, e.safe]), [[MSG_PUBLIC, {}]], label)
+            assert.deepEqual(logs.events.map((e) => [e.label, e.safe]), [[MSG_PUBLIC, { reasonCode: 'noVerification' }]], label)
         }
     })
 
@@ -281,7 +306,7 @@ describe(`api-WHc2pngServerGate`, function() {
                 getOptReader.resetWarned()
                 let logs = makeLogs()
                 await withServer({ port: PORT_OPT, token: TOKEN, debug: true, funLog: logs.funLog, [key]: v }, (server) => {
-                    assert.equal(server.table()[0].settings.payload.maxBytes, 10485760)
+                    assert.equal(settingOf(server, key), def, `${key}=${util.inspect(v)}`)
                 })
                 assert.deepEqual(logs.events.map((e) => e.label), [`[w-hc2png WHc2pngServer] invalid opt.${key}: must be ${desc}, using default ${def}`], `${key}=${util.inspect(v)}`)
             }
@@ -292,18 +317,18 @@ describe(`api-WHc2pngServerGate`, function() {
     it(`should accept the bounds of a numeric option and refuse what is above `, async function() {
         let INT31 = 2147483647
         let UINT32 = 4294967295
-        for (let [key, min, max] of [
-            ['maxBytes', 1, INT31],
-            ['maxConcurrent', 1, UINT32],
-            ['maxQueue', 0, UINT32],
-            ['queueTimeoutMs', 1, INT31],
-            ['checkTimeoutMs', 1, INT31],
+        for (let [key, min, max, def] of [
+            ['maxBytes', 1, INT31, 10485760],
+            ['maxConcurrent', 1, UINT32, 2],
+            ['maxQueue', 0, UINT32, 50],
+            ['queueTimeoutMs', 1, INT31, 60000],
+            ['checkTimeoutMs', 1, INT31, 10000],
         ]) {
             for (let [v, n] of [[min, 0], [max, 0], [max + 1, 1]]) {
                 getOptReader.resetWarned()
                 let logs = makeLogs()
                 await withServer({ port: PORT_OPT, token: TOKEN, debug: true, funLog: logs.funLog, [key]: v }, (server) => {
-                    assert.equal(server.table()[0].settings.payload.maxBytes, key === 'maxBytes' && n === 0 ? v : 10485760, `${key}=${v}`)
+                    assert.equal(settingOf(server, key), n === 0 ? v : def, `${key}=${v}`)
                 })
                 assert.equal(logs.events.length, n, `${key}=${v}`)
             }
@@ -654,7 +679,7 @@ describe(`api-WHc2pngServerGate`, function() {
             assert.deepEqual(copy.stub.jobs().map((job) => job.whOpt.execJsPost[0].includes('zqx')), [true, true])
             let r = await ask(PORT_BODY, { body: '{}', headers: bearer(TOKEN) })
             assert.deepEqual([r.status, r.text], [200, TEXT_OK], 'empty object')
-            assert.equal(copy.stub.jobs()[2].whOpt.execJsPost[0].match(/let opt=(.*?);/)[1], '{}')
+            assert.equal(pageOpt(copy.stub.jobs()[2].whOpt).json, '{}')
         })
     })
 
@@ -712,11 +737,121 @@ describe(`api-WHc2pngServerGate`, function() {
                 let [width, height, scale, , o] = last()
                 assert.deepEqual([width, height, scale], [60, 50, 2], label)
                 assert.deepEqual([o.mode, o.scriptsHead, o.stylesHead, o.fdErr], [mode, ['req'], ['base'], 'zqx-err'], label)
-                assert.ok(o.execJsPost[0].includes('let opt={"zqx":1};'), label)
+                assert.equal(pageOpt(o).json, '{"zqx":1}', label)
             }
             assert.equal((await ask(PORT_FAIL, { body: BODY, headers: bearer(TOKEN) })).status, 200)
             assert.deepEqual(last().slice(0, 3), [700, 400, 3], 'the defaults of WHc2png')
         })
+    })
+
+    //R12: 請求之mode恰為'single'或'alive'才採用, 其餘視為未給而用伺服器端之設定; 伺服器端未給或無效者為'alive'
+    it(`should use the mode of a request only when it is single or alive `, async function() {
+        for (let [label, whOpt, def] of [
+            ['omitted', undefined, 'alive'],
+            ['alive', { mode: 'alive' }, 'alive'],
+            ['single', { mode: 'single' }, 'single'],
+            ['null', { mode: null }, 'alive'],
+            ['\'\'', { mode: '' }, 'alive'],
+            ['text', { mode: 'zqx' }, 'alive'],
+        ]) {
+            await withServer({ port: PORT_FAIL, token: TOKEN, whOpt }, async () => {
+                for (let [mode, expect] of [
+                    [undefined, def],
+                    ['single', 'single'],
+                    ['alive', 'alive'],
+                    ['', def],
+                    [null, def],
+                    [5, def],
+                    [true, def],
+                    [['single'], def],
+                    [' alive ', def],
+                    ['ALIVE', def],
+                    ['Single', def],
+                    ['zqx', def],
+                ]) {
+                    let r = await ask(PORT_FAIL, { body: { ...BODY, whOpt: { mode } }, headers: bearer(TOKEN) })
+                    assert.deepEqual([r.status, r.text], [200, TEXT_OK], label)
+                    assert.equal(copy.stub.jobs().at(-1).whOpt.mode, expect, `server ${label}, request ${util.inspect(mode)}`)
+                }
+            })
+        }
+    })
+
+    //R23: 伺服器端之whOpt於起動時取副本: 起動後改寫所給之物件與其內層陣列(改值、增刪元素、刪除鍵、補上原本沒有之鍵)皆不影響服務, 亦不改寫所給之物件
+    it(`should use the whOpt given at start even if it or its arrays are changed later `, async function() {
+        let keys = ['stylesHead', 'scriptsHead', 'execJsHead', 'execJsPost']
+        let url = new URL('https://a.example/a.css')
+        let onTrace = () => {}
+        for (let key of keys) {
+            let last = async () => {
+                assert.equal((await ask(PORT_FAIL, { body: BODY, headers: bearer(TOKEN) })).status, 200)
+                let o = copy.stub.jobs().at(-1).whOpt
+                return Object.fromEntries(keys.map((k) => [k, (o[k] || []).filter((v) => `${v}`.startsWith('zqx'))]))
+            }
+            let none = Object.fromEntries(keys.map((k) => [k, []]))
+            let whOpt = { [key]: ['zqx1', 'zqx2'], fdErr: 'zqx-err' }
+            await withServer({ port: PORT_FAIL, token: TOKEN, whOpt }, async () => {
+                assert.deepEqual(await last(), { ...none, [key]: ['zqx1', 'zqx2'] }, key)
+                whOpt[key][0] = 'zqx3'
+                assert.deepEqual(await last(), { ...none, [key]: ['zqx1', 'zqx2'] }, `${key}: an item is changed`)
+                whOpt[key].push('zqx4')
+                assert.deepEqual(await last(), { ...none, [key]: ['zqx1', 'zqx2'] }, `${key}: an item is added`)
+                whOpt[key].length = 0
+                assert.deepEqual(await last(), { ...none, [key]: ['zqx1', 'zqx2'] }, `${key}: the items are removed`)
+                delete whOpt[key]
+                assert.deepEqual(await last(), { ...none, [key]: ['zqx1', 'zqx2'] }, `${key}: the key is removed`)
+                for (let k of keys) {
+                    whOpt[k] = ['zqx5']
+                }
+                assert.deepEqual(await last(), { ...none, [key]: ['zqx1', 'zqx2'] }, `${key}: all keys are given later`)
+                assert.deepEqual(Object.keys(whOpt).sort(), [...keys, 'fdErr'].sort(), 'the given object has only what the user gave')
+            })
+        }
+        class Link { //值存於私有欄位者, 複製後即無法讀取
+            #url = 'https://a.example/b.css'
+            toString() {
+                return this.#url
+            }
+        }
+        let link = new Link()
+        await withServer({ port: PORT_FAIL, token: TOKEN, whOpt: { stylesHead: [url, link], onTrace } }, async () => {
+            assert.equal((await ask(PORT_FAIL, { body: BODY, headers: bearer(TOKEN) })).status, 200)
+            let o = copy.stub.jobs().at(-1).whOpt
+            assert.ok(o.stylesHead[0] === url && o.stylesHead[1] === link && o.onTrace === onTrace, 'an instance of a class and a function are used as given')
+        })
+    })
+
+    //R24、R23: 請求本體與伺服器端whOpt只讀自有之欄位, 繼承而來者視為未給
+    it(`should read only own fields of a request and of whOpt `, async function() {
+        await withServer({ port: PORT_FAIL, token: TOKEN }, async () => {
+            let r = await withInherited({ width: 60, height: 50, scale: 2, opt: { zqx: 1 }, whOpt: { mode: 'single' } }, () => ask(PORT_FAIL, { body: '{}', headers: bearer(TOKEN) }))
+            assert.deepEqual([r.status, r.text], [200, TEXT_OK])
+            let [width, height, scale, , o] = copy.stub.jobs().at(-1).args
+            assert.deepEqual([width, height, scale, o.mode, pageOpt(o).json], [700, 400, 3, 'alive', '{}'])
+        })
+        let pm = null
+        await withInherited({ mode: 'single', timeout: 1234 }, () => {
+            pm = copy.startCopy({
+                port: PORT_FAIL,
+                host: HOST,
+                whOpt: {},
+                get token() { //於讀完whOpt之後、建立Hapi伺服器之前讀取: 在此移除, 使Hapi不受影響
+                    assert.deepEqual([{}.mode, {}.timeout], ['single', 1234], 'premise: both are inherited while whOpt is read')
+                    delete Object.prototype.mode
+                    delete Object.prototype.timeout
+                    return TOKEN
+                },
+            })
+        })
+        let server = await pm
+        try {
+            assert.equal((await ask(PORT_FAIL, { body: BODY, headers: bearer(TOKEN) })).status, 200)
+            let { mode, timeout } = copy.stub.jobs().at(-1).whOpt
+            assert.deepEqual([mode, timeout], ['alive', 60000])
+        }
+        finally {
+            await server.stop()
+        }
     })
 
     //=== 失敗 ===
@@ -730,6 +865,20 @@ describe(`api-WHc2pngServerGate`, function() {
             let c2 = await withConsole(() => ask(PORT_FAIL, { body: { opt: 123, whOpt: { retry: 1 } }, headers: bearer(TOKEN) }))
             assert.deepEqual([c2.r.status, c2.r.text], [400, '{"err":"invalid opt: must be an object or a non-empty string of JavaScript code","code":"invalidOpt","data":{"ignoredWhOpt":["retry"]}}'])
             assert.equal(nDraw(), 0)
+        })
+    })
+
+    //F1(R11、R25): 沒有畫出圖表者為輸入錯誤而400, 訊息固定; 被忽略之鍵放data
+    it(`should reply 400 when no chart is drawn `, async function() {
+        copy.stub.act((job) => {
+            let msg = failWait(job.whOpt)
+            return msg === null ? job.resolve('STUB') : job.reject(msg)
+        })
+        await withServer({ port: PORT_FAIL, token: TOKEN, whOpt: { funLog: () => {} } }, async () => {
+            let r1 = await ask(PORT_FAIL, { body: { opt: '(function () { return {} })()' }, headers: bearer(TOKEN) })
+            assert.deepEqual([r1.status, r1.text], [400, TEXT_NO_CHART])
+            let r2 = await ask(PORT_FAIL, { body: { opt: { chart: { type: 'zqx' } }, whOpt: { retry: 1 } }, headers: bearer(TOKEN) })
+            assert.deepEqual([r2.status, r2.text], [400, '{"err":"invalid opt: must draw a chart","code":"invalidOpt","data":{"ignoredWhOpt":["retry"]}}'])
         })
     })
 
@@ -753,6 +902,9 @@ describe(`api-WHc2pngServerGate`, function() {
             ['Error', new Error('can not open C:/zqx-secret/a.png')],
             ['null', null],
             ['text of an input error', 'invalid opt: zqx-secret'],
+            ['object with a code', { code: 'E_INVALID_OPT', message: 'zqx-secret' }],
+            ['inherited code', Object.create(Object.assign(new Error('zqx-secret'), { code: 'E_INVALID_OPT' }))],
+            ['other code', Object.assign(new Error('zqx-secret'), { code: 'E_ZQX' })],
         ]) {
             copy.stub.act((job) => job.reject(err))
             await withServer({ port: PORT_FAIL, token: TOKEN }, async () => {

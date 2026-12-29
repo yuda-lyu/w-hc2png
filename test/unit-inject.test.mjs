@@ -85,6 +85,8 @@ describe(`unit-inject`, function() {
         { name: 'dollar-quote', text: 'it$\'s' },
         { name: 'dollar-dollar', text: 'US$$9' },
         { name: 'dollar-backtick', text: 'x$`y' },
+        { name: 'line-separators', text: `x${String.fromCharCode(0x2028)}y${String.fromCharCode(0x2029)}z` },
+        { name: 'backslash-quotes', text: `x${String.fromCharCode(92)}y"z'` },
     ]
     for (let k of cases) {
         it(`should render object-opt title literally: ${k.name} `, async function() {

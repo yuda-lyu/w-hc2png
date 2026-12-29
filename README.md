@@ -110,6 +110,7 @@ async function testb() {
     let width = 500
     let height = 400
     let scale = 3
+    //a text opt is executed in the page, so it must declare opt by itself and can have functions
     let cOpt = `
     let ds = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512]
     for (let i = 0; i < ds.length; i++) {
@@ -142,6 +143,17 @@ async function testb() {
             pointFormat: 'x = {point.x}, y = {point.y}'
         },
 
+        plotOptions: {
+            series: {
+                dataLabels: {
+                    enabled: true,
+                    formatter: function() {
+                        return this.y.toFixed(3)
+                    }
+                }
+            }
+        },
+
         series: [{
             data: ds,
             pointStart: 1
@@ -164,6 +176,32 @@ testb()
         console.log(err)
     })
 
+```
+
+#### `opt` as an object or a text of code:
+- An object is passed to the page as JSON. Functions and members whose value is `undefined` are not passed (they become `null` in an array). Give a text instead when the settings need functions, such as `formatter`.
+- A text is JavaScript code executed in the page. It must declare `opt` by itself, for example `let opt = { ... }`; code that only gives or returns the settings without declaring `opt` draws nothing. It must not contain a literal `</script>`.
+- When no chart is drawn (a syntax error, an error thrown by the code, `opt` not declared or not an object, a chart type that is not in the bundled Highcharts, ...), the drawing is tried again according to `whOpt.retry`, and then rejects with an `Error` whose `code` is `E_INVALID_OPT` and whose message is `invalid opt: must draw a chart`. Use `retry: 1` to know it at once.
+```alias
+import WHc2png from 'w-hc2png'
+
+let opt = `
+let genOpt = function() {
+    return {
+        title: { text: 'demo' },
+        yAxis: {
+            labels: {
+                formatter: function() {
+                    return this.value + ' m'
+                }
+            }
+        },
+        series: [{ data: [1, 3, 2, 4] }]
+    }
+}
+let opt = genOpt()
+`
+let b64 = await WHc2png(500, 400, 3, opt, { retry: 1 })
 ```
 
 #### Time limit for one drawing (`whOpt.timeout`):
@@ -263,7 +301,7 @@ This applies to every failure that the service replies to. The connection is clo
 | 400 | `badRequest` | the body, the Cookie header or the request target is malformed |
 | 400 | `invalidBody` | the body is not an object |
 | 400 | `invalidWhOpt` | `whOpt` is a text that is not valid JSON5 |
-| 400 | `invalidOpt` | `opt` is invalid |
+| 400 | `invalidOpt` | `opt` is invalid, or no chart is drawn |
 | 401 | `unauthorized` | the token is missing or wrong, or `verify` did not give `true` |
 | 403 | `badOrigin`, `badHost` | the origin is not in `allowedOrigins`, or the Host header is malformed or not in `allowedHosts` |
 | 403 | `undeclared` | the route was not added by `server.app.gate.route` |
@@ -275,9 +313,11 @@ This applies to every failure that the service replies to. The connection is clo
 | 503 | `busy`, `queueTimeout` | too many drawings are waiting, or the drawing did not start in time; retry later |
 | 503 | `stopping`, `unavailable` | the server is stopping, or the whole request took more than 290 seconds |
 
-The promise returned by `WHc2pngServer` resolves to the Hapi server. To add your own route to it, use `server.app.gate.route({ method, path, gate: 'public', handler })` (or `gate: 'login'` for the same verification as the API); a route added directly by `server.route` always replies 403, and `server.start()` throws when the server is started again after `server.stop()` with such a route. The settings of `opt.cors` only apply to the drawing route; write `options: { cors: { ... } }` in your own route when it needs them. `server.app.gate.table()` gives all registered routes as `[{ method, path, vhost, gate }]`.
+The promise returned by `WHc2pngServer` resolves to the Hapi server. To add your own route to it, use `server.app.gate.route({ method, path, gate: 'public', handler })` (or `gate: 'login'` for the same verification as the API); a route added directly by `server.route` always replies 403, and `server.start()` throws when the server is started again after `server.stop()` with such a route. When several routes are given in one call and it fails halfway, the routes before the failing one are already in use; give only the others when you call it again. The settings of `opt.cors` only apply to the drawing route; write `options: { cors: { ... } }` in your own route when it needs them. `server.app.gate.table()` gives all registered routes as `[{ method, path, vhost, gate }]`.
 
 `server.stop()` first refuses the waiting and new requests, waits for the running drawings to finish and reply, and then closes the resident browser. It may take as long as one drawing can take, about `retry × (timeout + 25 s) + 5 s × (retry - 1)`, which is about 265 seconds by default, and longer while the first drawing is still downloading the browser. The `timeout` of `server.stop({ timeout })` does not limit this wait. To shorten it, lower the server-side `whOpt.timeout` or `whOpt.retry`, and get the browser with `ensureBins()` of `w-html2png` before starting the server. The download also counts toward the 290 seconds of the request that triggers it.
+
+Servers in the same process share one resident browser. It is closed by the last one that stops, so stopping a server does not affect the drawings of the others. Drawings made by calling `WHc2png` directly with `mode: 'alive'` in the same process are not counted: wait for them before stopping the last server, or use `mode: 'single'` for them.
 
 #### Server security notes:
 - The server binds to `localhost` by default. Set `token` or `verify` when you expose it (`host: '0.0.0.0'`), and put it behind a gateway/reverse proxy that restricts who can call it.
@@ -288,7 +328,7 @@ The promise returned by `WHc2pngServer` resolves to the Hapi server. To add your
 - `opt` given as a string, and `whOpt.execJsHead` / `whOpt.execJsPost`, are JavaScript executed in a Chrome launched with `--no-sandbox`. This is inherent to the feature: anyone who can call the API can run arbitrary JavaScript in that browser.
 - `allowedOrigins` defaults to `'*'`, so any web page opened by a user on the same machine/network can call the API from the browser. Use `allowedOrigins: []` when calls from web pages are not needed, or list the allowed origins, for example `allowedOrigins: ['https://example.com']`. Each one must be exactly what the browser sends; patterns such as `https://*.example.com` are not supported. List them in the form given by `new URL(v).origin`, which for http and https origins means a lower-case host, no default port and no trailing slash. `null` and custom schemes (such as `app://` in desktop or mobile shells) can not be listed; use `'*'` with `token` or `verify` for them. A request from another origin gets 403 and nothing is drawn; a request without an Origin header is not affected. An invalid value throws synchronously and the server does not start, and so does `allowedOrigins: undefined` (for example an allow list that was not loaded).
 - `cors` only takes the Hapi cors settings other than `origin` (`credentials`, `maxAge`, `additionalHeaders`, `additionalExposedHeaders`, ...), and only applies to the drawing route. A boolean, an object with an `origin` key, or settings that Hapi does not accept throw synchronously.
-- From the request, `whOpt` only accepts `mode`, `scriptsHead`, `stylesHead`, `execJsHead`, `execJsPost`. Settings that involve paths, processes or file writes (such as `executablePath`, `modeHeadless`, `retry`, `timeout`, `writeError`, `fdHtml`, `fdErr`) are ignored and listed in the response field `ignoredWhOpt` (`data.ignoredWhOpt` when the request fails); provide them on the server side via `WHc2pngServer({ whOpt })`. `timeout` is ignored from the request because an attempt that times out may close (or force-kill) the resident browser shared by all requests, failing the concurrent ones; the server-side `whOpt.timeout` cannot be lengthened or shortened by a request.
+- From the request, `whOpt` only accepts `mode`, `scriptsHead`, `stylesHead`, `execJsHead`, `execJsPost`. Settings that involve paths, processes or file writes (such as `executablePath`, `modeHeadless`, `retry`, `timeout`, `writeError`, `fdHtml`, `fdErr`) are ignored and listed in the response field `ignoredWhOpt` (`data.ignoredWhOpt` when the request fails); provide them on the server side via `WHc2pngServer({ whOpt })`. `mode` is used only when it is exactly `'single'` or `'alive'`; any other value is treated as not given, and the server-side `whOpt.mode` (default `'alive'`) is used. `timeout` is ignored from the request because an attempt that times out may close (or force-kill) the resident browser shared by all requests, failing the concurrent ones; the server-side `whOpt.timeout` cannot be lengthened or shortened by a request.
 
 ## 用法
 前置條件:未給 `whOpt.executablePath` 時,首次出圖經 w-html2png 取得免安裝 Chrome(下載約 200MB,只支援 Windows);可先呼叫 w-html2png 之 `ensureBins()` 取得.
@@ -315,6 +355,16 @@ test()
 ```
 
 ## Breaking changes
+
+### Versions after 1.1.90: drawings without a chart, `mode` of a request and sizes with decimals
+
+| # | Before | Now | What to do |
+|---|---|---|---|
+| 1 | When no chart was drawn (a text `opt` with a syntax error, that throws, or that does not declare `opt` as an object; an `opt` with an unknown chart type; ...), `WHc2png` resolved a blank image, and the server replied 200 with it | `WHc2png` rejects with an `Error` whose `code` is `E_INVALID_OPT` and whose message is `invalid opt: must draw a chart`; the server replies 400 `invalidOpt` with the same text. It is tried again according to `whOpt.retry` first, which takes about 13 seconds by default | Make sure that a text `opt` declares `opt`, such as `let opt = { ... }`. Give `retry: 1` to fail at once. When your code draws the chart later than the page is loaded, wait for it with `whOpt.funPageWait`, a function that is called again until it returns true (an async function is called once, and the picture is taken when it settles, whatever its value is). Code that draws by itself, or puts its own content in the chart container (`#hc`), works as before; content put only outside of the container, without any chart, is treated as no chart |
+| 2 | In a request, a `whOpt.mode` that is empty, `null` or not a text was drawn in `alive` mode even when the server-side `whOpt.mode` was `'single'`, and any other text was drawn in `single` mode. A server-side `whOpt.mode` with another text was drawn in `single` mode | Only exactly `'single'` or `'alive'` is used. In a request, any other value is treated as not given, and the server-side `mode` is used; on the server side it is `'alive'` | Check the spelling of `mode` |
+| 3 | A `width` or `height` with decimals was rounded only when the page was opened, so the output could be slightly above 64,000,000 pixels | They are rounded first, and the rounded sizes are used for the limit, the chart container and the output. An output that is above the limit after rounding takes the defaults | Nothing for integers. A chart with decimals in its sizes may differ by less than 1 pixel |
+| 4 | Changing an array inside `opt.whOpt` (such as `stylesHead`) after `WHc2pngServer` was called affected the running server | The arrays are copied as well | Give the final settings when you start the server |
+| 5 | With several servers in one process, stopping one of them closed the browser that the others were using | The last one that stops closes the browser | Nothing |
 
 ### Versions after 1.1.87: verification, origins, limits and failure replies of the server
 
@@ -376,7 +426,7 @@ To find the code to check before upgrading, search your project for the settings
 
 The signatures of `WHc2png` and `WHc2pngServer` are unchanged; the handling of invalid input changes as follows:
 - **`width`, `height`, `scale` no longer reject.** A value that is not given (`undefined`, `null`) or is given but invalid now takes the default (700, 400, 3) instead of rejecting with `'width is not a number'` or `'width <= 0'` (likewise for `height` and `scale`). Invalid means: not a finite number or numeric string (for example `'Infinity'`, `'0x10'`, `'1e400'`, wrapper objects, arrays), not greater than 0, or above the upper limit.
-- **Upper limits.** `width` and `height` are at most 20000, `scale` is at most 10. If the output size `(width × scale) × (height × scale)` is then above 64,000,000 pixels (for example 8000 × 8000), all three take the defaults (output 2100 × 1200). With the bundled Chrome, a 64,000,000-pixel drawing peaked at about 1.3 to 1.9 GB of browser memory in our measurements.
+- **Upper limits.** `width` and `height` are at most 20000, `scale` is at most 10. If the output size `(width × scale) × (height × scale)` is then above 64,000,000 pixels (for example 8001 × 8000; exactly 8000 × 8000 is accepted), all three take the defaults (output 2100 × 1200). With the bundled Chrome, a 64,000,000-pixel drawing peaked at about 1.3 to 1.9 GB of browser memory in our measurements.
 - **Highcharts read failure** (after 1.1.87 the rejection is an `Error` with `code`, see row 12 of the section for versions after 1.1.87) rejects with the fixed string `'can not read highcharts'`. The original error message, which could contain local paths, is no longer appended.
 - **`whOpt.execJsHead` / `whOpt.execJsPost`**: a value that is neither a string nor an array (for example `null`, a number, an object or a boolean) is treated as not given. Previously it failed with a `TypeError`.
 - **`WHc2pngServer` `opt.port`** must be an integer from 1 to 65535 (number or numeric string). A given but invalid port, including `0`, now throws synchronously `Error('invalid opt.port: must be an integer from 1 to 65535')`. Previously such a port fell back to 8080, listened on a random port (`0` and negative numbers), was converted (`'0x10'` became port 16), or failed asynchronously at start. `undefined` and `null` still use 8080.

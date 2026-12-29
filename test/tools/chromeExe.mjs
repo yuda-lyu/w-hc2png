@@ -15,7 +15,7 @@ import { isWindows } from './child.mjs'
 //    驗收以onTrace事件為準(W_HC2PNG_CHROME_TRACE與test/tools/chromeTrace.mjs), 全綠不證明只下載一次
 //  - 取得處之時限對齊下載預算: getChromeExe以ctx.timeout(CHROME_BUDGET_MS)覆寫該hook之時限(不沿用`--timeout 180000`); 其餘案只用已備妥之路徑
 //    CHROME_BUDGET_MS不自寫算式, 呼叫wsemi之fsEnsureBinsBudget(與fsEnsureBins跨程序鎖之持有/等候上限同一算式, 依w-html2png之清單bin/manifest.json求得),
-//    並行時最壞要先等他方(上限即該預算)、他方失敗才自行取得, 故取兩倍(CHROME_PARALLEL_FACTOR)
+//    並行時最壞要先等他方(上限即該預算)、他方失敗才自行取得, 故以concurrent: true求得並行之最壞預算, 不自乘倍數
 //選取規則同w-html2png內部: 組chrome內恰有一個portable/App/Chrome-bin/<版本>/chrome.exe(版本由其清單決定, 不寫死); 組根層之同名檔為啟動器, 不取
 //自帶chrome只有Windows版, 其他平台回傳''(不取得)
 
@@ -23,17 +23,14 @@ import { isWindows } from './child.mjs'
 //w-html2png之清單(相對其套件根)
 const MANIFEST_REL = 'bin/manifest.json'
 
-//並行取得時hook時限相對於單一取得預算之倍數(並行時等候者最壞先等他方一個預算、他方失敗才自行取得一個預算)
-const CHROME_PARALLEL_FACTOR = 2
-
 //取得與預算共用之選項(不含事件回調): 預算須以與實際取得同一份選項求得(取得時另加onTrace/onProgress, 不影響預算)
 //不給totalMs、stallMs等, 以wsemi之預設為準: 傳給下載之每檔上限不短於其預設, 預算亦隨其預設同步
 const CHROME_ACQUIRE_OPT = Object.freeze({})
 
 
-//chromeBudgetMs: 並行取得之hook時限毫秒 = 單一取得預算(fsEnsureBinsBudget)×CHROME_PARALLEL_FACTOR; manifest為清單物件或其JSON檔路徑(相對路徑以opt.pkgRoot為基準), opt同fsEnsureBins(pkgRoot必填)
+//chromeBudgetMs: 並行取得之hook時限毫秒 = fsEnsureBinsBudget以concurrent: true求得者(等候者最壞先等他方一個預算、他方失敗才自行取得一個預算); manifest為清單物件或其JSON檔路徑(相對路徑以opt.pkgRoot為基準), opt同fsEnsureBins(pkgRoot必填)
 function chromeBudgetMs(manifest, opt) {
-    return fsEnsureBinsBudget(manifest, opt) * CHROME_PARALLEL_FACTOR
+    return fsEnsureBinsBudget(manifest, { ...opt, concurrent: true })
 }
 
 
@@ -148,7 +145,6 @@ async function getChromeExe(ctx) {
 
 export {
     MANIFEST_REL,
-    CHROME_PARALLEL_FACTOR,
     CHROME_ACQUIRE_OPT,
     CHROME_BUDGET_MS,
     chromeBudgetMs,

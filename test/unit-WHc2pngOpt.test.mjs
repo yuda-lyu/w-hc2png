@@ -212,10 +212,21 @@ describe(`unit-WHc2pngOpt`, function() {
         assert.deepStrictEqual(dimsOf(await draw(2000, 2000, 4), '2000,2000,4'), [8000, 8000])
         assert.deepStrictEqual(dimsOf(await draw(20000, 3201, 1), '20000,3201,1'), [2100, 1200])
         assert.deepStrictEqual(dimsOf(await draw(2000, 2000, 4.001), '2000,2000,4.001'), [2100, 1200])
-        //恰超過上限(約64000000.5, 不足64000001): 上限多1即會照用而輸出8000×8000
-        let hJust = 8000.0000625
-        assert.ok(8000 * hJust > 64000000 && 8000 * hJust < 64000001, 'premise: 8000×hJust is between 64000000 and 64000001')
-        assert.deepStrictEqual(dimsOf(await draw(8000, hJust, 1), '8000,8000.0000625,1'), [2100, 1200])
+        //恰超過上限(不足64000001): 上限多1即會照用而輸出8000×8000
+        let sJust = 1.000000001
+        assert.ok((8000 * sJust) ** 2 > 64000000 && (8000 * sJust) ** 2 < 64000001, 'premise: the pixels are between 64000000 and 64000001')
+        assert.deepStrictEqual(dimsOf(await draw(8000, 8000, sJust), '8000,8000,1.000000001'), [2100, 1200])
+    })
+
+    //R20: 像素總量以取整後之寬高計(取整與w-html2png相同, 故輸出不超過上限): 取整後超過者三者皆取預設, 未超過者照用
+    it(`should count the pixels with the rounded width and height `, async function() {
+        if (!isWindows()) {
+            this.skip()
+        }
+        assert.deepStrictEqual(dimsOf(await draw(60.6, 50.4, 2), '60.6,50.4,2'), [122, 100])
+        assert.deepStrictEqual(dimsOf(await draw(799.4, 800.4, 10), '799.4,800.4,10'), [7990, 8000])
+        assert.deepStrictEqual(dimsOf(await draw(799.5, 800.5, 10), '799.5,800.5,10'), [2100, 1200])
+        assert.deepStrictEqual(dimsOf(await draw(32.6, 19631.6, 10), '32.6,19631.6,10'), [2100, 1200])
     })
 
     //R20: 各自取值後才判像素總量, 取預設之鍵以其預設值參與計算; 無效之鍵取預設後總量超過上限即三者皆取預設(2100×1200)

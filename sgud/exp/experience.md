@@ -124,9 +124,18 @@
 - **測「解壓縮途中離開」之同步點**:伺服器端於 `req.raw.req` 之 `end`(原文已收完)當下由同行程之請求端斷線,並斷言進入處理函數時 `close` 已發生;本體須夠大使解壓跨越多次事件迴圈(實測:連線關閉約 1 毫秒內,解壓完成約 19 毫秒後)。以固定毫秒數斷線或固定等待後數紀錄者,機器忙碌時會讀到尚未解壓完之中間狀態。
 - **只有真瀏覽器檔守著之行為,替身檔亦須有一案**:尺寸、白名單鍵、`mode` 之預設原只在真瀏覽器檔斷言,以替身檔跑變異時全數存活。
 
+## 沒有畫出圖表之判定與多個服務之停止(2026-12-30;帳本 R11、R34)
+
+- **Playwright 之 `waitForFunction` 不等待非同步函數之值**:每次輪詢只看回傳值是否為真,而 Promise 恆為真,故非同步之 `funPageWait` 只呼叫一次,結束即截圖,回報 `false` 亦同。凡包一層使用端之 `funPageWait` 者,非同步之結束即為截圖之時點。自寫之假頁面以 `await` 取值,看不出此差別,由真瀏覽器案檢出。
+- **w-html2png 對外只給固定訊息**(`funPageWait failed (Error) in fun(page)`),原錯誤只交 `funLog`;要分辨失敗之原因,只能包一層 `funLog`,並保留使用端之 `funLog`、`logDetail`、`debug` 之輸出。
+- **由字串 `opt` 自行繪圖者,本套件不會關閉其動畫**:畫完即截圖得到動畫之中途,非白像素數較少而不固定。測試須自行給 `plotOptions.series.animation: false`。
+- **頁面內執行之程式碼為模板字串,機械變異工具改不到**:判定之各條件須手寫變異。
+- **測試汙染 `Object.prototype` 時,Hapi 亦會讀到**(路由設定之 `timeout`、伺服器設定之 `mode`):須於建立 Hapi 之前移除,或只於處理請求之期間加上。
+- **紅案留下未關閉之服務時 mocha 不會結束**:對改前之 `src` 跑新測試即遇到。起服務之案一律由共用函數於 `finally` 停止,執行時另加 `--exit`。
+
 ## 驗證手法
 
 - **頁面實際載入哪一版 Highcharts**:以字串 opt `let opt = { title: { text: 'Highcharts.version=' + Highcharts.version }, series: [{ data: [1,3,2,4] }] }` 出圖,版本直接畫在標題。
 - **外部使用者模擬**:`npm pack` 暫存之套件副本 → 在 `./tmp/consumer/<名>/` 安裝 → 把探測腳本複製進 consumer 目錄執行(模組解析以檔案位置為準)。注意:consumer 位於 repo 內時,找不到的模組會往上解析到 **repo 自己的 `node_modules`**(pnpm `hoist=false` 之測試即因此失真);凡測「解析不到」之情境,先印出 `createRequire(...).resolve()` 之落點,並於出圖後稽核 `Object.keys(require.cache)` 是否全在 consumer 目錄內(`tmp/probe/consumer-audit.cjs`)。pnpm 可用 `npx --yes pnpm@9.15.9 --dir <dir> add <spec> --ignore-scripts --store-dir <./tmp 內> --config.hoist=false`。
-- 頁面端繪圖失敗(opt 語法錯、無效圖型、lodash 缺)時 WHc2png 會 resolve 全白圖;驗收出圖須斷言非白像素數,不能只看有無 base64。
+- 頁面端沒有畫出圖表者自 2026-12-30 起 reject(帳本 R11);圖表畫了一部分才失敗者仍 resolve,故驗收出圖仍須斷言非白像素數,不能只看有無 base64。
 - PNG 逐像素比對可暫用 `playwright-core/lib/utilsBundle` 之 `PNG`(僅探測用;正式測試不宜依賴他套件內部 API)。
