@@ -3,6 +3,7 @@ import isenum from 'wsemi/src/isenum.mjs'
 import iseobj from 'wsemi/src/iseobj.mjs'
 import isPlainObj from 'wsemi/src/isPlainObj.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
+import isstr from 'wsemi/src/isstr.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 import cint from 'wsemi/src/cint.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
@@ -91,28 +92,50 @@ let toPx = (v, def, max) => {
 }
 
 
-//toJsList, execJsHead、execJsPost之取值(帳本R21): 非空字串轉單元素陣列, 陣列取其複本, 其餘(未給、空字串、null、數字、布林、自訂型別標籤為Array之物件等)與無法讀取之陣列視為未給
-let toJsList = (v) => {
-    if (isestr(v)) {
-        return [v]
+//isText, execJsHead、execJsPost陣列之元素種類: 字串與有限數字, 同w-html2png
+let isText = (v) => isstr(v) || Number.isFinite(v)
+
+
+//isLink, scriptsHead陣列之元素種類: 另收URL物件, 同w-html2png
+let isLink = (v) => isText(v) || v instanceof URL
+
+
+//readJsList, execJsHead、execJsPost之取值(帳本R21), 規則同w-html2png: 字串轉單元素陣列, 只有空白者為沒有程式; 陣列任一元素不合, 或只有一個元素而為空字串者, 整個鍵視為未給, debug時提示; 其餘(null、數字、布林、自訂型別標籤為Array之物件等)與無法讀取之陣列亦視為未給
+//  須於併入本套件之程式碼之前檢查: 併入後才由w-html2png檢查者, 任一元素不合即連同本套件之程式碼整個不採用
+let readJsList = (rd, key) => {
+    let desc = 'a string or an array (a lone element must be effective)'
+    let v = rd.read(key)
+    if (isstr(v)) {
+        return v.trim() === '' ? [] : [v]
     }
-    try {
-        return Array.isArray(v) ? [...v] : []
-    }
-    catch (err) {
+    let vs = rd.arr(key, [], { check: isText, desc: 'a string or a number' }, desc, '[]')
+    if (vs.length === 1 && vs[0] === '') {
+        rd.warn(key, desc, '[]')
         return []
     }
+    return vs
+}
+
+
+//hasScripts, whOpt.scriptsHead是否有會插入頁面之網址(帳本R11), 判定同w-html2png: 任一元素不合者整個鍵不採用, 空白者略過; 以不帶debug之讀取器判定, 無效之提示由w-html2png輸出
+let hasScripts = (rd) => {
+    return getOptReader('w-hc2png WHc2png', { scriptsHead: rd.read('scriptsHead') })
+        .arr('scriptsHead', [], { check: isLink, desc: 'a string, a number or a URL object' }, 'an array')
+        .some((v) => v instanceof URL || `${v}`.trim() !== '')
 }
 
 
 //genPageWait, 交給w-html2png之funPageWait(帳本R11): 頁面完成後檢查有無畫出圖表, 沒有者拋MARK_NO_CHART使該次嘗試失敗; 使用端自給funPageWait者(funUser), 於其回報完成後才檢查
 //  圖表容器仍在而其內是空的(或只有未畫任何東西即失敗之圖表, 如未知之圖表種類), 且全頁沒有任何繪製完成之圖表時, 才算沒有畫出: 字串opt自行繪圖、自行填入容器, 或圖表畫了一部分才失敗者, 照常出圖
-//  使用端之函數為非同步者, Playwright於其結束後即截圖而不看其值, 故結束時一律檢查; 同步者回報未完成時由Playwright再次呼叫, 不檢查
-//  頁面內之程式碼以文字交付(Playwright取函數之toString送入頁面執行), 不受打包時之轉譯改寫; 使用端之函數為方法簡寫者補上function, 同Playwright之作法
+//  使用端之函數回報未完成(假值)者不檢查而原樣交回, 由w-html2png再次執行; 非同步者(回傳Promise)以解析後之值判定
+//  頁面內之程式碼以文字交付(Playwright取函數之toString送入頁面執行), 不受打包時之轉譯改寫; 使用端之函數為方法簡寫者補上function, 同Playwright之作法; 呼叫時不帶接收者, 使其this與直接交給w-html2png者相同
 let genPageWait = (funUser) => {
-    let codeUser = funUser === null ? 'function () { return true }' : String(funUser)
+    let codeUser = funUser === null ? 'function () { return true }' : String(funUser).trim()
     let code = `function wait(arg) {
         function check(r) {
+            if (!r) {
+                return r
+            }
             var el = document.getElementById('hc')
             var charts = [].concat((window.Highcharts && window.Highcharts.charts) || []).filter(Boolean)
             var isBlank = function (n) {
@@ -132,11 +155,9 @@ let genPageWait = (funUser) => {
                 wait.user = (0, eval)('(' + s.replace(/^(async )?/, '$1function ') + ')')
             }
         }
-        var r = wait.user(arg)
-        if (r && typeof r.then === 'function') {
-            return r.then(check)
-        }
-        return r ? check(r) : r
+        var user = wait.user
+        var r = user(arg)
+        return r && typeof r.then === 'function' ? Promise.resolve(r).then(check) : check(r)
     }`
     let fun = () => {}
     fun.toString = () => code
@@ -159,20 +180,25 @@ let genPageWait = (funUser) => {
  * @param {Number} [width=700] 輸入圖片原始寬度數字，單位px，須為1至20000(數字字串亦可)，小數四捨五入為整數，未給或給了而無效(非有效數字、小於1、超過上限)時取預設，預設700
  * @param {Number} [height=400] 輸入圖片原始高度數字，單位px，須為1至20000(數字字串亦可)，小數四捨五入為整數，未給或給了而無效(非有效數字、小於1、超過上限)時取預設，預設400
  * @param {Number} [scale=3] 輸入欲將圖片放大比例數字，須大於0且至多10(數字字串亦可)，未給或給了而無效(非有效數字、不大於0、超過上限)時取預設，預設3；各自取值後，若輸出像素總量(width×scale)×(height×scale)超過64000000(如8001×8000，恰為上限之8000×8000照用)，則三者皆取預設(輸出2100×1200)
- * @param {Object|String} [opt={}] 輸入Highcharts設定物件或字串：給予物件時依JSON傳入網頁，函數與值為undefined之成員不傳入(陣列內者成為null)，需要函數(如formatter)者改給字串，空物件為有效(以Highcharts之預設繪製無數據之圖)；給予字串時為於網頁內執行之程式碼，須自行宣告opt為設定物件(如let opt = { … }，只寫出或回傳設定物件而未宣告opt者無效)且不得含字面之「&lt;/script&gt;」；未給或null取預設，其餘(空字串、數字、陣列等)即reject；網頁內沒有畫出圖表者(字串之語法錯誤、執行時拋錯、未宣告opt、opt不是物件，或圖表種類未包含於所注入之Highcharts等)依whOpt.retry重試後reject，預設{}
+ * @param {Object|String} [opt={}] 輸入Highcharts設定物件或字串：給予物件時依JSON傳入網頁，函數與值為undefined之成員不傳入(陣列內者成為null)，需要函數(如formatter)者改給字串，空物件為有效(以Highcharts之預設繪製無數據之圖)；給予字串時為於網頁內執行之程式碼，須自行宣告opt為設定物件(如let opt = { … }，只寫出或回傳設定物件而未宣告opt者無效)且不得含字面之「&lt;/script&gt;」；未給或null取預設，其餘(空字串、數字、陣列等)即reject；網頁內沒有畫出圖表者(字串之語法錯誤、執行時拋錯、未宣告opt、opt不是物件，或圖表種類未包含於所注入之Highcharts等)即reject而不再重試，惟給了whOpt.scriptsHead者依whOpt.retry重試、給了whOpt.funRetry者由其判定，預設{}
  * @param {Object} [whOpt={}] 輸入設定物件，須為一般物件，給了而非一般物件(字串、陣列、數字、類別實例、只有繼承鍵者等)或其屬性無法讀取即reject，未給或null取預設，不改寫所給之物件，預設{}
  * @param {String} [whOpt.mode='single'] 輸入瀏覽器使用模式字串，'single'代表每次呼叫啟閉瀏覽器，'alive'代表常駐瀏覽器供同行程重用，預設'single'
  * @param {String} [whOpt.executablePath=''] 輸入瀏覽器執行檔路徑字串，未給則使用w-html2png自帶之免安裝chrome(只支援Windows，首次使用時經w-html2png之ensureBins下載並校驗，快取於w-html2png套件根之bin-cache，與工作目錄無關，亦可預先呼叫WHtml2png.ensureBins取得，見w-html2png說明)；注意alive模式之常駐瀏覽器由同行程第一次呼叫決定執行檔，欲切換須先呼叫WHc2png.close()，預設''
  * @param {Array} [whOpt.stylesHead=[]] 輸入引用css程式碼網址陣列，預設[]
  * @param {Array} [whOpt.scriptsHead=[]] 輸入引用js程式碼網址陣列，預設[]
- * @param {String|Array} [whOpt.execJsHead=''] 輸入插入head內執行js程式碼字串或陣列，非字串非陣列(null、數字、物件、布林)或空字串視為未給，預設''
- * @param {String|Array} [whOpt.execJsPost=''] 輸入於dom末插入執行js程式碼字串或陣列，於繪圖程式碼之前執行，非字串非陣列(null、數字、物件、布林)或空字串視為未給，預設''
- * @param {Integer} [whOpt.retry=3] 輸入失敗重試次數整數，預設3
+ * @param {String|Array} [whOpt.execJsHead=''] 輸入插入head內執行js程式碼字串或陣列，非字串非陣列(null、數字、物件、布林)、空白字串，或陣列含非字串亦非有限數字之元素(如[null])者整個視為未給，預設''
+ * @param {String|Array} [whOpt.execJsPost=''] 輸入於dom末插入執行js程式碼字串或陣列，於繪圖程式碼之前執行，視為未給之情形同whOpt.execJsHead，預設''
+ * @param {Function} [whOpt.funPageWait=null] 輸入於網頁內執行以判定是否可截圖之函數，每200毫秒執行一次，回傳真值後才檢查有無畫出圖表並截圖，可為非同步函數(以解析後之值判定)，不可為產生器函數，不可用函數外之變數；須回傳值，拋錯或合計逾60秒視為該次嘗試失敗；供圖表於網頁載入後才畫出者使用，給了而非函數視為未給，預設null
+ * @param {Integer} [whOpt.retry=3] 輸入失敗重試次數整數，沒有畫出圖表者預設不重試(見opt)，預設3
+ * @param {Function} [whOpt.funRetry=null] 輸入每次嘗試失敗後是否再試之判定函數，格式為(err, { attempt, retry })=>布林值，err為該次之失敗訊息字串，attempt為剛失敗者為第幾次(自1起)，retry為總次數，恰回傳false即以該次之失敗結束，其他值與拋錯皆繼續重試；只於尚有剩餘次數時呼叫，含沒有畫出圖表者，故字串opt於網頁內自行取得外部資料而須重試者給()=>true；給了而非函數視為未給，預設null
  * @param {Number} [whOpt.timeout=null] 輸入單次出圖(每次嘗試)之允許時長毫秒數，整包轉傳至w-html2png之opt.timeout，有效正數(數字或數字字串)且不超過2147483647，預設null；超過視為該次嘗試失敗並依retry重試，訊息開頭為`timeout[Nms] in 步驟`(步驟如funPageWait、context.newPage()、page.goto())，可據以判斷卡在哪一步；逾時後頁面關得掉者不重啟瀏覽器，尚無頁面或關不掉者關閉(必要時確認歸屬後強制結束)本呼叫所用之瀏覽器，alive模式下同用該常駐瀏覽器之並發呼叫會失敗，由各自之retry接住；每次嘗試最長約timeout加25秒，計時不含取得套件自帶chrome與重試前之等待；未給或非預期之輸入視為未給，不限時，行為與未給時相同；詳見w-html2png之opt.timeout
  * @param {Function} [whOpt.onTrace=null] 輸入觀察回調函數，格式為(e)=>{}，整包轉傳至w-html2png之opt.onTrace，e為凍結之事件物件{ type, ... }，於內部事件發生當下同步呼叫(供測試與診斷以事件而非等待時間同步)，其拋錯與回傳值皆忽略，預設null；事件type見w-html2png之opt.onTrace
+ * @param {Function} [whOpt.funLog=null] 輸入紀錄輸出函數，出圖各步驟之失敗以(label, safe, detail)=>{}呼叫(safe為步驟、第幾次嘗試與錯誤類型，detail為遮罩憑證後之原錯誤)，whOpt.debug之警告以(msg, info)=>{}呼叫，給了則主控台不輸出這些紀錄；reject只含固定訊息，頁面內之原錯誤由此取得；未給時以console.warn輸出label與safe，預設null
+ * @param {Boolean} [whOpt.logDetail=false] 輸入未給whOpt.funLog時，主控台是否以detail取代safe輸出布林值，須恰為true才生效，預設false
  * @param {Boolean} [whOpt.writeError=false] 輸入是否輸出錯誤訊息至檔案布林值，預設false
  * @param {String} [whOpt.fdHtml='./_convertTemp'] 輸入臨時儲存繪圖用html檔之資料夾位置字串，僅給予whOpt.funGetUrl時才產生html暫存檔，預設'./_convertTemp'
  * @param {String} [whOpt.fdErr='./_convertTemp'] 輸入臨時儲存錯誤檔之資料夾位置字串，預設'./_convertTemp'
+ * @param {Boolean} [whOpt.debug=false] 輸入是否於whOpt之鍵給了而無效(改用預設或視為未給)時輸出警告布林值，須恰為true才生效，警告為固定詞彙(不含輸入值)，同一鍵每個行程只警告一次，預設false
  * @returns {Promise} 回傳Promise，resolve為回傳base64圖片，reject為本套件之Error(帶code，訊息固定且不含輸入值)或來自w-html2png之錯誤訊息字串(原樣交出)；本套件之Error有五種：whOpt給了而非可讀取之一般物件時code為'E_INVALID_WHOPT'、訊息為'invalid whOpt: must be a readable object'(先於其他檢查)，opt給了而非物件亦非非空字串時code為'E_INVALID_OPT'、訊息為'invalid opt: must be an object or a non-empty string of JavaScript code'，opt為物件而無法序列化成JSON(循環參照、含BigInt等)時code為'E_INVALID_OPT'、訊息為'invalid opt: must be serializable to JSON'，網頁內沒有畫出圖表時code為'E_INVALID_OPT'、訊息為'invalid opt: must draw a chart'，讀取本套件相依之highcharts失敗時code為'E_READ_HIGHCHARTS'、訊息為'can not read highcharts'
  * @example
  *
@@ -422,8 +448,8 @@ async function WHc2png(width = 700, height = 400, scale = 3, opt = {}, whOpt = {
 
     `
 
-    //自動擴充execJsHead, 呼叫端所給者經toJsList取值(帳本R21)
-    let _execJsHead = toJsList(rd.read('execJsHead'))
+    //自動擴充execJsHead, 呼叫端所給者經readJsList取值(帳本R21)
+    let _execJsHead = readJsList(rd, 'execJsHead')
     if (true) {
         _execJsHead = [
             ..._execJsHead,
@@ -432,8 +458,8 @@ async function WHc2png(width = 700, height = 400, scale = 3, opt = {}, whOpt = {
     }
     whOpt.execJsHead = _execJsHead
 
-    //自動擴充execJsPost, 呼叫端所給者經toJsList取值(帳本R21)
-    let _execJsPost = toJsList(rd.read('execJsPost'))
+    //自動擴充execJsPost, 呼叫端所給者經readJsList取值(帳本R21)
+    let _execJsPost = readJsList(rd, 'execJsPost')
     if (true) {
         _execJsPost = [
             ..._execJsPost,
@@ -445,7 +471,7 @@ async function WHc2png(width = 700, height = 400, scale = 3, opt = {}, whOpt = {
     //funPageWait, 沒有畫出圖表者使該次嘗試失敗(帳本R11)
     whOpt.funPageWait = genPageWait(rd('funPageWait', null, isfun, 'a function', 'null'))
 
-    //funLog, w-html2png對外只給固定訊息, 頁面內之原錯誤只交funLog, 故由此認出沒有畫出圖表者(noChart為最近一次失敗是否為此); 紀錄仍依使用端之funLog與logDetail輸出, 與直接交給w-html2png者相同
+    //funLog, w-html2png對外只給固定訊息, 頁面內之原錯誤只交funLog, 故由此認出沒有畫出圖表者(noChart為最近一次於funPageWait失敗者是否為此, 同一次嘗試其後之其他紀錄如關閉頁面失敗不影響); 紀錄仍依使用端之funLog與logDetail輸出, 與直接交給w-html2png者相同
     let noChart = false
     let funLog = rd.read('funLog')
     let diag = getDiag({ funLog, logDetail: rd.read('logDetail') }, { safeKeys: ['step', 'attempt'] })
@@ -453,8 +479,22 @@ async function WHc2png(width = 700, height = 400, scale = 3, opt = {}, whOpt = {
         if (details.length === 0) { //opt.debug之警告, 沒有細節
             return isfun(funLog) ? funLog(label, safe) : console.warn(label)
         }
-        noChart = `${details[0] && details[0].message}`.includes(MARK_NO_CHART)
+        if (safe.step === 'funPageWait') {
+            noChart = `${details[0] && details[0].message}`.includes(MARK_NO_CHART)
+        }
         diag(label, safe, () => details[0], 'warn')
+    }
+
+    //isNoChart, 該次失敗(err為w-html2png之訊息)是否為沒有畫出圖表: 使用端給了rejectOnPageError而頁面有錯誤者, 其訊息已含頁面之錯誤, 不屬此
+    let isNoChart = (err) => {
+        return noChart && isestr(err) && err.startsWith('funPageWait failed') && !err.includes(' in pageerror')
+    }
+
+    //funRetry, 使用端給了者由其判定; 未給者, 沒有畫出圖表時不再試(同一opt再試亦同, 帳本R11), 惟給了scriptsHead者照舊重試(外部程式可能只是一時載入失敗)
+    //  w-html2png於每次失敗後先交funLog才呼叫funRetry, 故呼叫時noChart已是該次之結果
+    whOpt.funRetry = rd('funRetry', null, isfun, 'a function', 'null')
+    if (whOpt.funRetry === null && !hasScripts(rd)) {
+        whOpt.funRetry = (err) => !isNoChart(err)
     }
 
     //WHtml2png
@@ -462,8 +502,8 @@ async function WHc2png(width = 700, height = 400, scale = 3, opt = {}, whOpt = {
         return await WHtml2png(width, height, scale, html, whOpt)
     }
     catch (err) {
-        //最後一次嘗試係因沒有畫出圖表而失敗者, 改以帶code之固定訊息; 使用端給了rejectOnPageError而頁面有錯誤者, 其訊息已含頁面之錯誤, 原樣交出
-        if (noChart && isestr(err) && err.startsWith('funPageWait failed') && !err.includes(' in pageerror')) {
+        //最後一次嘗試係因沒有畫出圖表而失敗者, 改以帶code之固定訊息, 其餘原樣交出
+        if (isNoChart(err)) {
             throw genErr('E_INVALID_OPT', MSG_OPT_DRAW)
         }
         throw err

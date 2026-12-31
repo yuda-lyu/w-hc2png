@@ -4,8 +4,9 @@ import util from 'util'
 import assert from 'assert/strict'
 import { createRequire } from 'module'
 import { fileURLToPath, pathToFileURL } from 'url'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import pageOpt from './tools/pageOpt.mjs'
-import { genNode, genPage, failWait } from './tools/pageWait.mjs'
+import { genNode, genPage, failWait, drawRetry } from './tools/pageWait.mjs'
 
 
 //排程第1499項(HC-n2)與第1078項①②: WHc2png於交給w-html2png之前之輸入處置
@@ -14,8 +15,8 @@ import { genNode, genPage, failWait } from './tools/pageWait.mjs'
 //帳本R22: 讀本套件highcharts失敗時reject固定之Error(code為'E_READ_HIGHCHARTS'); 本套件之Error皆不帶cause; w-html2png之reject原樣交出
 //帳本R18: 未給whOpt.timeout時不代為補上(補上者為服務, 帳本R33)
 //帳本R20: width、height為1至20000, 0與1之間者亦視為無效而取預設, 小數四捨五入為整數; scale之下界維持大於0; 像素總量以取整後之寬高計
-//帳本R21: execJsHead、execJsPost為非空字串或陣列時採用, 其餘視為未給
-//帳本R11: 沒有畫出圖表者reject固定之Error(code為'E_INVALID_OPT', 訊息為'invalid opt: must draw a chart'), 其餘出圖失敗原樣交出; 使用端之funPageWait、funLog、logDetail照常生效
+//帳本R21: execJsHead、execJsPost為非空字串或陣列時採用, 其餘視為未給; 陣列任一元素不合者整個鍵視為未給(同w-html2png), 本套件自身之程式碼恆在
+//帳本R11: 沒有畫出圖表者不再重試而reject固定之Error(code為'E_INVALID_OPT', 訊息為'invalid opt: must draw a chart'), 其餘出圖失敗原樣交出且照舊重試; 給了scriptsHead者照舊重試, 給了funRetry者由其判定; 使用端之funPageWait、funLog、logDetail照常生效
 //本檔以src副本搭配替身w-html2png(只記錄引數, 不起瀏覽器)觀察「交給下層之值」與「有無到達出圖」; 真瀏覽器之對應案見unit-WHc2pngOpt.test.mjs
 
 
@@ -195,7 +196,7 @@ describe(`unit-WHc2pngInput`, function() {
             let r = await run(60, 50, 1, optValid, whOpt)
             assert.equal(r.err, null, `whOpt=${label}`)
             assert.equal(r.res, 'STUB', `whOpt=${label}`)
-            assert.deepEqual(Object.keys(r.args[4]), ['execJsHead', 'execJsPost', 'funPageWait', 'funLog'], `whOpt=${label}`)
+            assert.deepEqual(Object.keys(r.args[4]), ['execJsHead', 'execJsPost', 'funPageWait', 'funLog', 'funRetry'], `whOpt=${label}`)
         }
         let whOpt = Object.assign(Object.create(null), { mode: 'alive', fdErr: 'zqx-err' })
         let r = await run(60, 50, 1, optValid, whOpt)
@@ -423,10 +424,47 @@ describe(`unit-WHc2pngInput`, function() {
                 ['tagged iterable', { [Symbol.toStringTag]: 'Array', [Symbol.iterator]: () => ['let a = 1'].values() }, []],
                 ['array of another tag', renamedArray, ['let a = 1']],
                 ['revoked array', revokedArray.proxy, []],
+                ['blank text', ' \n', []],
+                ['array with a number', ['let a = 1', 5], ['let a = 1', 5]],
+                ['array with a blank text', ['', 'let a = 1'], ['', 'let a = 1']],
+                ['[null]', [null], []],
+                ['array with null', ['let a = 1', null], []],
+                ['array with undefined', [undefined, 'let a = 1'], []],
+                ['array with an object', ['let a = 1', {}], []],
+                ['array with a boolean', [true], []],
+                ['array with NaN', ['let a = 1', NaN], []],
+                ['array with a hole', Array(2).fill('let a = 1', 1), []],
+                ['[\'\']', [''], []],
             ]) {
                 let r = await run(60, 50, 1, optValid, { [key]: v })
                 assert.equal(r.err, null, `${key}=${label}`)
                 assert.deepEqual(r.args[4][key], [...given, ...base], `${key}=${label}`)
+            }
+        }
+    })
+
+    //R21: 不採用之陣列於debug時提示一次, 訊息只含程式常數; 未給debug、有效者(含只有空白之字串)不提示
+    it(`should warn about execJsHead and execJsPost that are not used when debug is true `, async function() {
+        for (let key of ['execJsHead', 'execJsPost']) {
+            let msg = `[w-hc2png WHc2png] invalid opt.${key}: must be a string or an array (a lone element must be effective), using default []`
+            let msgItem = `[w-hc2png WHc2png] invalid opt.${key}[1]: must be a string or a number, using default []`
+            for (let [label, v, expect] of [
+                ['array with null', ['zqx-code', null], [msgItem]],
+                ['[\'\']', [''], [msg]],
+                ['5', 5, [msg]],
+                ['blank', ' ', []],
+                ['valid', ['zqx-code'], []],
+            ]) {
+                getOptReader.resetWarned() //警告每行程每鍵一次, 使各案互不影響
+                let logs = []
+                let funLog = (...args) => logs.push(args)
+                await run(60, 50, 1, optValid, { [key]: v, debug: true, funLog })
+                assert.deepEqual(logs.map((args) => args[0]), expect, `${key}=${label}`)
+                assert.ok(!util.inspect(logs).includes('zqx-code'), `${key}=${label}: the given code is not in the warning`)
+                logs.length = 0
+                getOptReader.resetWarned()
+                await run(60, 50, 1, optValid, { [key]: v, funLog })
+                assert.equal(logs.length, 0, `${key}=${label}, without debug`)
             }
         }
     })
@@ -550,7 +588,121 @@ describe(`unit-WHc2pngInput`, function() {
         assert.ok((await run(60, 50, 1, optValid, { funLog: () => {} })).err === err, 'an Error is given as it is')
     })
 
-    //R11: 使用端給了funPageWait者, 於其回報完成後才檢查(非同步者Playwright不看其值, 結束即截圖, 故結束時一律檢查); 函數之各種寫法皆可, 同一頁面內之狀態跨次保留; 其拋錯者為一般之出圖失敗
+    //R11: 沒有畫出圖表之嘗試, 其後關閉頁面亦失敗者(另有一則紀錄), 仍為沒有畫出圖表
+    it(`should reject the fixed message when closing the page fails as well `, async function() {
+        fake.act = (whOpt) => {
+            let msg = failWait(whOpt)
+            whOpt.funLog('w-html2png: page.close() failed', { step: 'page.close()', attempt: 1, errType: 'Error' }, new Error('x'))
+            return Promise.reject(`${msg}\npage.close() failed (Error) in page.close()\n`)
+        }
+        assertErr((await run(60, 50, 1, optValid, { funLog: () => {} })).err, 'E_INVALID_OPT', MSG_OPT_DRAW, 'closing fails')
+    })
+
+    //R11: 未給funRetry者, 沒有畫出圖表時不再試, 其他失敗照舊用完次數; 給了會插入頁面之scriptsHead者一律照舊重試, 其有無之判定同w-html2png(任一元素不合者整個鍵不採用, 空白者略過)
+    it(`should not try again when no chart is drawn unless scriptsHead is given `, async function() {
+        let noChart = (whOpt, i) => failWait(whOpt, genPage(), i)
+        let shot = (whOpt, i) => {
+            whOpt.funLog('w-html2png: page.screenshot() failed', { step: 'page.screenshot()', attempt: i, errType: 'Error' }, new Error('x'))
+            return 'page.screenshot() failed (Error) in fun(page)'
+        }
+        let pageError = (whOpt, i) => `${failWait(whOpt, genPage(), i)}\npage error: zqx in pageerror\n`
+        let done = () => null
+        let draw = async (whOpt, steps) => {
+            let n = {}
+            fake.act = (o) => drawRetry(o, steps, [], n)
+            let r = await run(60, 50, 1, optValid, { funLog: () => {}, ...whOpt })
+            return { ...r, count: n.count }
+        }
+        let url = 'https://a.example/a.js'
+        for (let [label, whOpt, count] of [
+            ['nothing', {}, 1],
+            ['undefined', { scriptsHead: undefined }, 1],
+            ['null', { scriptsHead: null }, 1],
+            ['[]', { scriptsHead: [] }, 1],
+            ['[\'\']', { scriptsHead: [''] }, 1],
+            ['blank items', { scriptsHead: ['', ' '] }, 1],
+            ['text', { scriptsHead: url }, 1],
+            ['an invalid item', { scriptsHead: [url, null] }, 1],
+            ['NaN', { scriptsHead: [NaN] }, 1],
+            ['stylesHead only', { stylesHead: [url] }, 1],
+            ['funRetry not a function', { funRetry: 'x' }, 1],
+            ['one url', { scriptsHead: [url] }, 3],
+            ['a blank item and a url', { scriptsHead: ['', url] }, 3],
+            ['URL object', { scriptsHead: [new URL(url)] }, 3],
+            ['number', { scriptsHead: [5] }, 3],
+            ['one url, funRetry not a function', { scriptsHead: [url], funRetry: 'x' }, 3],
+        ]) {
+            let r = await draw(whOpt, [noChart, noChart, noChart])
+            assertErr(r.err, 'E_INVALID_OPT', MSG_OPT_DRAW, label)
+            assert.equal(r.count, count, label)
+        }
+        let r = await draw({ scriptsHead: [url] }, [noChart, done])
+        assert.deepEqual([r.res, r.count], ['STUB', 2], 'a script that fails to load once')
+
+        r = await draw({}, [shot, shot, shot])
+        assert.deepEqual([r.err, r.count], ['page.screenshot() failed (Error) in fun(page)', 3], 'other failures')
+        r = await draw({}, [shot, noChart, done])
+        assertErr(r.err, 'E_INVALID_OPT', MSG_OPT_DRAW, 'no chart after another failure')
+        assert.equal(r.count, 2)
+        r = await draw({}, [pageError, pageError, done])
+        assert.deepEqual([r.res, r.count], ['STUB', 3], 'a page error of rejectOnPageError is not a page without a chart')
+    })
+
+    //R11: 給了funRetry者每次失敗皆由其判定, 所收之引數為w-html2png所給者; 恰回傳false才停止
+    it(`should let the given funRetry decide after every failure `, async function() {
+        let noChart = (whOpt, i) => failWait(whOpt, genPage(), i)
+        let shot = () => 'page.screenshot() failed (Error) in fun(page)'
+        let run3 = async (whOpt, steps) => {
+            let n = {}
+            fake.act = (o) => drawRetry(o, steps, [], n)
+            let r = await run(60, 50, 1, optValid, { funLog: () => {}, ...whOpt })
+            return { ...r, count: n.count }
+        }
+        let asked = []
+        let genRetry = (v) => (...args) => {
+            asked.push(args)
+            return v
+        }
+        for (let more of [{}, { scriptsHead: ['https://a.example/a.js'] }]) {
+            asked.length = 0
+            let r = await run3({ funRetry: genRetry(true), ...more }, [noChart, shot, noChart])
+            assertErr(r.err, 'E_INVALID_OPT', MSG_OPT_DRAW, 'true')
+            assert.equal(r.count, 3)
+            assert.deepEqual(asked, [
+                ['funPageWait failed (Error) in fun(page)', { attempt: 1, retry: 3 }],
+                ['page.screenshot() failed (Error) in fun(page)', { attempt: 2, retry: 3 }],
+            ])
+            r = await run3({ funRetry: genRetry(false), ...more }, [noChart, noChart])
+            assertErr(r.err, 'E_INVALID_OPT', MSG_OPT_DRAW, 'false, no chart')
+            assert.equal(r.count, 1)
+            r = await run3({ funRetry: genRetry(false), ...more }, [shot, shot])
+            assert.deepEqual([r.err, r.count], ['page.screenshot() failed (Error) in fun(page)', 1])
+            r = await run3({ funRetry: genRetry(undefined), ...more }, [noChart, noChart])
+            assert.equal(r.count, 2, 'undefined')
+        }
+        getOptReader.resetWarned()
+        let logs = []
+        fake.act = () => Promise.resolve('STUB')
+        await run(60, 50, 1, optValid, { debug: true, funLog: (...args) => logs.push(args), funRetry: 'x' })
+        assert.deepEqual(logs.map((args) => args[0]), ['[w-hc2png WHc2png] invalid opt.funRetry: must be a function, using default null'])
+    })
+
+    //R11: 啟動瀏覽器失敗之原錯誤照常交給funLog, 不當成沒有畫出圖表, 照舊重試
+    it(`should give the original error of a failed launch to funLog `, async function() {
+        let logs = []
+        let n = {}
+        let err = new Error('spawn zqx')
+        let launch = (whOpt, i) => {
+            whOpt.funLog('w-html2png: launch browser failed', { step: 'launch browser', attempt: i, errType: 'Error' }, err)
+            return '[E_LAUNCH] browser launch failed in exec'
+        }
+        fake.act = (o) => drawRetry(o, [launch, launch], [], n)
+        let r = await run(60, 50, 1, optValid, { funLog: (...args) => logs.push(args) })
+        assert.deepEqual([r.err, n.count], ['[E_LAUNCH] browser launch failed in exec', 2])
+        assert.deepEqual(logs.map((args) => [args[0], args[1].attempt, args[2].message]), [1, 2].map((i) => ['w-html2png: launch browser failed', i, 'spawn zqx']))
+    })
+
+    //R11: 使用端給了funPageWait者, 於其回報完成後才檢查: 未完成(假值, 非同步者為解析後之值)時原樣交回, 由w-html2png再次執行; 函數之各種寫法皆可, 同一頁面內之狀態跨次保留; 其拋錯者為一般之出圖失敗
     it(`should check the page after the given funPageWait is done `, async function() {
         let o = {
             method() {
@@ -569,13 +721,13 @@ describe(`unit-WHc2pngInput`, function() {
             ['method', o.method, false],
             ['async arrow', async () => window.isReady, true], //eslint-disable-line no-undef
             ['async method', o.asyncMethod, true],
+            ['async method with blanks around its text', Object.assign(() => {}, { toString: () => '\n  async ready() { return window.isReady }\n' }), true],
         ]) {
             let whOpt = (await run(60, 50, 1, optValid, { funPageWait })).args[4]
-            let first = genPage({ isReady: false, nodes: isAsync ? drawn : [] })(whOpt)
-            assert.equal(typeof first === 'object', isAsync, `${label}: only an async function gives a promise`)
-            assert.equal(await first, false, `${label}: the value is kept`)
-            if (isAsync) {
-                await assert.rejects(async () => genPage({ isReady: false })(whOpt), { message: 'w-hc2png: no chart is drawn' }, `${label}: checked when it is settled`)
+            for (let v of [false, 0, '', null, undefined, NaN]) {
+                let first = genPage({ isReady: v })(whOpt)
+                assert.equal(first !== null && typeof first === 'object', isAsync, `${label}: only an async function gives a promise`)
+                assert.ok(Object.is(await first, v), `${label}: ${String(v)} is given back without a check`)
             }
             assert.equal(await genPage({ isReady: 'zqx', nodes: drawn })(whOpt), 'zqx', `${label}: ready with a chart`)
             await assert.rejects(async () => genPage({ isReady: true })(whOpt), { message: 'w-hc2png: no chart is drawn' }, `${label}: ready without a chart`)
@@ -601,6 +753,32 @@ describe(`unit-WHc2pngInput`, function() {
         }
         whOpt = (await run(60, 50, 1, optValid, { funPageWait: late })).args[4]
         assert.equal(await genPage({ mark: drawn[0] })(whOpt), 'zqx', 'a chart drawn before an async function is settled is seen')
+
+        //其this為window, 引數只有一個; 只有then方法之物件同Promise, 以其值判定
+        let sees = {
+            function: function (...args) {
+                return [this === window, args.length] //eslint-disable-line no-undef
+            },
+            method(...args) {
+                return [this === window, args.length] //eslint-disable-line no-undef
+            },
+            async asyncMethod(...args) {
+                return [this === window, args.length] //eslint-disable-line no-undef
+            },
+        }
+        for (let k of Object.keys(sees)) {
+            whOpt = (await run(60, 50, 1, optValid, { funPageWait: sees[k] })).args[4]
+            assert.deepEqual([...await genPage({ nodes: drawn })(whOpt)], [true, 1], `${k}: called without a receiver`)
+        }
+        let thenable = () => ({
+            then: (f) => {
+                f(window.isReady) //eslint-disable-line no-undef
+            }
+        })
+        whOpt = (await run(60, 50, 1, optValid, { funPageWait: thenable })).args[4]
+        assert.equal(await genPage({ isReady: false })(whOpt), false, 'a thenable that is not ready')
+        assert.equal(await genPage({ isReady: true, nodes: drawn })(whOpt), true, 'a thenable that is ready')
+        await assert.rejects(async () => genPage({ isReady: true })(whOpt), { message: 'w-hc2png: no chart is drawn' }, 'a thenable, ready without a chart')
 
         fake.act = (whOpt) => Promise.reject(failWait(whOpt))
         let failed = () => {

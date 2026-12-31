@@ -205,6 +205,13 @@ describe(`api-WHc2pngServerGate`, function() {
             ['origins pattern', { allowedOrigins: ['https://*.a.com'] }, MSG_ORIGINS],
             ['origins [*]', { allowedOrigins: ['*'] }, MSG_ORIGINS],
             ['origins ignore', { allowedOrigins: 'ignore' }, MSG_ORIGINS],
+            ['origins null text', { allowedOrigins: ['null'] }, MSG_ORIGINS],
+            ['origins file', { allowedOrigins: ['file://x'] }, MSG_ORIGINS],
+            ['origins custom scheme, upper case', { allowedOrigins: ['app://X'] }, MSG_ORIGINS],
+            ['origins custom scheme with a slash', { allowedOrigins: ['app://x/'] }, MSG_ORIGINS],
+            ['origins upper case', { allowedOrigins: ['https://A.example'] }, MSG_ORIGINS],
+            ['origins with a path', { allowedOrigins: ['https://a.example/p'] }, MSG_ORIGINS],
+            ['origins with a default port', { allowedOrigins: ['https://a.example:443'] }, MSG_ORIGINS],
             ['self without hosts', { allowedOrigins: ['self'] }, MSG_HOSTS_SELF],
             ['hosts []', { allowedHosts: [] }, MSG_HOSTS],
         ]) {
@@ -560,6 +567,19 @@ describe(`api-WHc2pngServerGate`, function() {
         }
     })
 
+    //C1(R14): 桌面或行動殼層之自訂協定來源可列入, 只允許逐字相同者; 沒有來源之頁面(Origin為null)與未列者403
+    it(`should allow a listed origin of a custom scheme `, async function() {
+        for (let v of ['app://x', 'capacitor://localhost', 'app://x:8080']) {
+            await withServer({ port: PORT_CORS, token: TOKEN, allowedOrigins: [ORIGIN_A, v] }, async () => {
+                for (let [origin, ok] of [[v, true], [ORIGIN_A, true], ['app://y', false], ['null', false]]) {
+                    let r = await ask(PORT_CORS, { body: BODY, headers: { ...bearer(TOKEN), origin } })
+                    assert.deepEqual([r.status, r.text], ok ? [200, TEXT_OK] : [403, TEXT_BAD_ORIGIN], `${v}, ${origin}`)
+                    assert.equal(r.headers['access-control-allow-origin'], ok ? origin : undefined, `${v}, ${origin}`)
+                }
+            })
+        }
+    })
+
     //C2(R14): origin以外之設定之效果與改前相同(預檢與出圖回覆)
     it(`should keep the effect of the other cors settings `, async function() {
         let cors = { credentials: true, maxAge: 600, additionalHeaders: ['x-a'], additionalExposedHeaders: ['x-b'] }
@@ -879,6 +899,95 @@ describe(`api-WHc2pngServerGate`, function() {
             assert.deepEqual([r1.status, r1.text], [400, TEXT_NO_CHART])
             let r2 = await ask(PORT_FAIL, { body: { opt: { chart: { type: 'zqx' } }, whOpt: { retry: 1 } }, headers: bearer(TOKEN) })
             assert.deepEqual([r2.status, r2.text], [400, '{"err":"invalid opt: must draw a chart","code":"invalidOpt","data":{"ignoredWhOpt":["retry"]}}'])
+        })
+    })
+
+    //F1(R37): 出圖過程之紀錄與請求之紀錄同一出口: 給了opt.funLog者交給它而主控台沒有, 未給者依opt.logDetail寫主控台; opt.whOpt自給之funLog、logDetail優先, 無效者視為未給
+    it(`should give the logs of the drawing to the same place as the logs of the request `, async function() {
+        let act = (job) => {
+            let msg = failWait(job.whOpt)
+            return msg === null ? job.resolve('STUB') : job.reject(msg)
+        }
+        let label = 'w-html2png: funPageWait failed'
+        let safe = { step: 'funPageWait', attempt: 1, errType: 'Error' }
+        let line = `warn: ${util.format(label, safe)}`
+        let detail = 'w-hc2png: no chart is drawn'
+        let ask1 = async (o) => {
+            let c = null
+            copy.stub.act(act)
+            await withServer({ port: PORT_FAIL, token: TOKEN, ...o }, async () => {
+                c = await withConsole(() => ask(PORT_FAIL, { body: { opt: 'let opt = {' }, headers: bearer(TOKEN) }))
+            })
+            assert.deepEqual([c.r.status, c.r.text], [400, TEXT_NO_CHART])
+            return c.lines
+        }
+        for (let [name, whOpt] of [['no whOpt', undefined], ['invalid funLog', { funLog: 'x' }]]) {
+            let logs = makeLogs()
+            assert.deepEqual(await ask1({ funLog: logs.funLog, whOpt }), [], name)
+            assert.deepEqual(logs.events.map((e) => e.label), [label, '[w-hc2png] request failed'], name)
+            assert.deepEqual(logs.events[0].safe, safe, name)
+            assert.equal(logs.events[0].detail.message, detail, name)
+        }
+        let logs = makeLogs()
+        let logsDraw = makeLogs()
+        assert.deepEqual(await ask1({ funLog: logs.funLog, whOpt: { funLog: logsDraw.funLog } }), [])
+        assert.deepEqual([logs.events.map((e) => e.label), logsDraw.events.map((e) => e.label)], [['[w-hc2png] request failed'], [label]], 'opt.whOpt.funLog comes first')
+
+        assert.deepEqual(await ask1({}), [line], 'the console has only the label and the summary')
+        assert.deepEqual(await ask1({ logDetail: true, whOpt: { logDetail: false } }), [line], 'opt.whOpt.logDetail comes first, false')
+        for (let o of [{ logDetail: true }, { logDetail: true, whOpt: { logDetail: 'x' } }, { whOpt: { logDetail: true } }]) {
+            let lines = await ask1(o)
+            assert.equal(lines.filter((s) => s.startsWith(`warn: ${label}`) && s.includes(detail)).length, 1, `${JSON.stringify(o)}: ${lines}`)
+        }
+    })
+
+    //F1(R37): funLog拋錯或回傳被拒絕之Promise時, 回覆與其後之請求照常
+    it(`should reply and go on serving when funLog fails `, async function() {
+        let rejections = []
+        let onRejection = (err) => rejections.push(err)
+        process.on('unhandledRejection', onRejection)
+        try {
+            for (let [label, fail] of [
+                ['throws', () => {
+                    throw new Error('zqx')
+                }],
+                ['rejects', () => Promise.reject(new Error('zqx'))],
+            ]) {
+                let n = 0
+                let funLog = () => {
+                    n += 1
+                    return fail()
+                }
+                copy.stub.act((job) => {
+                    let msg = job.args[4].execJsPost.join('').includes('zqx-bad') ? failWait(job.whOpt) : null
+                    return msg === null ? job.resolve('STUB') : job.reject(msg)
+                })
+                await withServer({ port: PORT_FAIL, token: TOKEN, funLog }, async () => {
+                    let r1 = await ask(PORT_FAIL, { body: { opt: 'zqx-bad' }, headers: bearer(TOKEN) })
+                    assert.deepEqual([r1.status, r1.text], [400, TEXT_NO_CHART], label)
+                    assert.equal(n, 2, `${label}: one log of the drawing and one of the request`)
+                    let r2 = await ask(PORT_FAIL, { body: BODY, headers: bearer(TOKEN) })
+                    assert.deepEqual([r2.status, r2.text], [200, TEXT_OK], label)
+                })
+            }
+            await new Promise((resolve) => setImmediate(resolve)) //未處理之拒絕於微任務清空後才通知
+            assert.equal(rejections.length, 0)
+        }
+        finally {
+            process.off('unhandledRejection', onRejection)
+        }
+    })
+
+    //R12、R11、R37: funRetry、funLog、logDetail只能由伺服器端提供; 請求端所給者忽略並列出, 伺服器端者照常生效
+    it(`should take funRetry and the settings of logs only from the server side `, async function() {
+        let funRetry = () => true
+        await withServer({ port: PORT_FAIL, token: TOKEN, whOpt: { funRetry } }, async () => {
+            let c = await withConsole(() => ask(PORT_FAIL, { body: { ...BODY, whOpt: { funRetry: 'x', funLog: 'x', logDetail: true } }, headers: bearer(TOKEN) }))
+            assert.equal(c.r.status, 200)
+            assert.deepEqual(JSON.parse(c.r.text).ignoredWhOpt, ['funRetry', 'funLog', 'logDetail'])
+            let { whOpt } = copy.stub.jobs().at(-1)
+            assert.ok(whOpt.funRetry === funRetry, 'the function of the server side is used')
+            assert.equal(whOpt.logDetail, false)
         })
     })
 

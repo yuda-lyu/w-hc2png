@@ -1,8 +1,40 @@
-# 規則帳本:轉圖服務之驗證、名額、時限與停止(R31–R35)
+# 規則帳本:轉圖服務之白名單、來源、驗證、名額、時限、停止與紀錄(R12–R15、R31–R35、R37)
 
-本檔為 `rulebook.md` 之分檔(2026-12-25 起,Gitea #1531),載 `WHc2pngServer` 之服務行為類規則;`opt` 各鍵與請求各欄之檢測見 `rulebook_input.md`,白名單、綁定位址與允許來源見 `rulebook.md` R12–R14。判準用語同 `rulebook.md` §0(已套/未套/刻意不套)。
+本檔為 `rulebook.md` 之分檔(2026-12-25 起,Gitea #1531),載 `WHc2pngServer` 之服務行為類規則;`opt` 各鍵與請求各欄之檢測見 `rulebook_input.md`;白名單、綁定位址、允許來源與 README 之安全前提(R12–R15)原在 `rulebook.md`,2026-12-31 搬入。判準用語同 `rulebook.md` §0(已套/未套/刻意不套)。
 
 依據:主控之跨套件規格〈服務端之檢測原則〉(對外服務須能驗證、每個服務只有一個錯誤出口、不使請求懸置、上限不可關閉)與〈輸入參數之檢測機制〉。
+
+### R12 Server 請求端 `whOpt` 白名單(裁示 D-11①)
+
+- 規則:請求端 `whOpt` 只採白名單鍵 `mode`、`scriptsHead`、`stylesHead`、`execJsHead`、`execJsPost`;其餘(含 `executablePath`、`modeHeadless`、`retry`、`timeout`〔R18〕、`writeError`、`fdHtml`、`fdErr`、`fdPng`、`fdProfile`、`funGetUrl`、`funPageWait`、`funRetry`〔R11〕、`funLog`、`logDetail`〔R37〕)一律忽略,於 log 與回應之 `ignoredWhOpt` 註明(成功者於最外層;失敗者於 `data`,2026-12-25 起;紀錄之格式與上限見 R26)。涉及路徑、行程、寫檔之設定只能由伺服器端建構參數 `opt.whOpt` 提供;請求端白名單鍵覆蓋伺服器端同名鍵。
+- `mode`(2026-12-30 起):請求端之值恰為 `'single'` 或 `'alive'` 才採用,其餘(空字串、`null`、數字、大小寫不符、前後帶空白、其他文字)視為未給,沿用伺服器端之設定;伺服器端未給或無效者為 `'alive'`。測試:`test/api-WHc2pngServerGate.test.mjs`(伺服器端六種 × 請求端十二種)。
+- 站點:`src/WHc2pngServer.mjs`。
+- 2026-12-11(第 1056 項,HC6):伺服器端 `opt.whOpt` 改以 `getOptReader` 讀取,只讀 `opt` 之自有屬性(R23);被忽略之鍵於 log 前去控制字元(R26)。2026-12-23(第 1499 項)起為嚴格鍵,給了而非可讀取之一般物件即同步拋錯,並於啟動時取副本(R23)。
+- 測試:`test/api-WHc2pngServerSecurity.test.mjs`(請求端給 `executablePath` 不採用、給 `writeError`+`fdErr` 不寫檔、回應列出被忽略之鍵;伺服器端 `whOpt` 生效);`test/api-WHc2pngServerOpt.test.mjs`(`Object.prototype` 上之 `whOpt` 不被讀取)。
+
+### R13 Server `host` 預設 `'localhost'`(裁示 D-11②)
+
+- 規則:未給 `opt.host` 時綁 `'localhost'`;給則從之。
+- 測試:`test/api-WHc2pngServerSecurity.test.mjs`(listener 位址為 loopback;以本機非 loopback 位址連線被拒,無此位址時略過該子斷言並註明)。
+
+### R14 Server 允許之來源由 `allowedOrigins` 決定,給了而無效即拒絕啟動(裁示 D-11③;2026-12-23,主控排程第 1499 項;2026-12-25 改寫,Gitea #1531)
+
+- 規則:
+  1. 允許之網頁來源只由 `opt.allowedOrigins` 決定:沒有此鍵或為 `null` 時為 `'*'`(允許任意來源,維持現行);給陣列者只允許所列者,`[]` 不允許任何帶 Origin 之請求。不允許者由關卡回 403 `badOrigin` 且不出圖(不只是不帶 CORS 標頭);沒有 Origin 標頭之請求不受限。
+  2. `allowedOrigins` 為安全相關之鍵,給了而無效即**同步**拋錯(不含值),不改用最寬之預設;**有自有鍵而其值為 `undefined`** 者亦同(來源清單之變數未定義時,不可變成允許任意來源)。`rd.strict` 把 `undefined` 當成未給,故於其後以 `hasOwnProperty` 補判(R35)。
+  3. `opt.cors` 只收 origin 以外之 Hapi cors 設定(`credentials`、`maxAge`、`additionalHeaders`、`additionalExposedHeaders` 等),未給、`null`、`{}` 取 Hapi 之預設。給了而非一般物件(含布林)、含 `origin` 鍵(不論其值)、Hapi 不接受其內容、讀取即拋錯者,同步拋 `Error('invalid opt.cors: must be Hapi cors settings without origin, use opt.allowedOrigins')`。內容以一個不啟動之 `Hapi.server({ routes: { cors } })` 檢查,並於檢測當下取副本。
+  4. `allowedOrigins` 所列者須為下列兩種之一,格式由關卡判定(w-serv-gate 1.0.7),本套件不另判;`null` 不可列入,改用 `'*'` 並設 `token` 或 `verify`。
+     - 與 `new URL(v).origin` 逐字相同者(http、https 來源即小寫主機、不寫預設埠、無結尾斜線)。
+     - 桌面或行動殼層之自訂協定來源(如 `app://main`、`capacitor://localhost`,2026-12-31 核對):小寫之協定與主機,可帶埠,不含路徑與結尾斜線;請求所帶之 Origin 逐字相符才通過。
+     - 不可列入而啟動即拋錯者:`null`、`file://`、大寫、帶路徑或結尾斜線、http 與 https 寫出預設埠、含 `*` 者。
+  5. `opt.cors` 之設定只作用於本套件之路由;使用端以 `server.app.gate.route` 自加之路由只受 `allowedOrigins` 約束,其餘 cors 設定須於該路由自寫 `options.cors`。
+- 已廢(1.1.87 以前):`opt.cors` 收布林或含 `origin` 之物件、`cors: false` 不允許跨來源、Hapi 拒收其內容時非同步 reject。原「刻意不套」(未列 `origin` 而有其他鍵之物件允許任意來源)隨之消滅:來源一律由 `allowedOrigins` 決定。
+- 測試:`test/api-WHc2pngServerStart.test.mjs`(無效之 `cors` 逐一同步拋錯且埠未被監聽、`allowedOrigins` 為 `undefined`、有效值之狀態碼與回應標頭正反對照);`test/api-WHc2pngServerGate.test.mjs`(`allowedOrigins` 之各無效值、`null` 與沒有該鍵、清單外 403 且不出圖、自訂協定之來源、預檢、`cors` 之各標頭全文);`test/api-WHc2pngServerOpt.test.mjs`、`test/api-WHc2pngServerSecurity.test.mjs`(預設允許、空清單 403 且不帶 `access-control-allow-origin`;以無效之 `opt` 使其不需出圖即回應)。
+
+### R15 README 載明 Server 之安全前提(裁示 D-11④)
+
+- 規則:README 載明字串 opt 於 `--no-sandbox` 之 Chrome 執行任意 JS 屬功能固有、Server 應只綁本機或設驗證並置於閘道之後、未設驗證時任何能連線者皆可使用、允許之來源、請求端 `whOpt` 白名單、各上限(本體大小、同時出圖數、等候數、等候時間)及其作用。
+- 站點:`README.md`、`src/WHc2pngServer.mjs` JSDoc。
 
 ### R31 請求一律經關卡,失敗只由關卡回覆與記錄
 
@@ -14,7 +46,7 @@
   5. `token`、`verify` 皆未給時以 `usePublic: true` 建立關卡(不驗證),由關卡於啟動時輸出提示;驗證與來源檢查先於讀取請求本體,未通過者不出圖。
   6. 固定形狀之失敗只及於進到服務之請求:HTTP 語法不合、HTTP/1.1 而沒有 Host 標頭、標頭過長、Expect 標頭之值不認得者,由 Node 直接回 400 或 417,沒有 JSON 本文,也沒有紀錄。README 與 JSDoc 載明此範圍,不寫成每個失敗皆為 `{ err, code }`。
 - 錯誤鍵全集與狀態碼:見 `src/WHc2pngServer.mjs` 之 JSDoc 與 README〈Example for Server〉之對照表,兩處須一致。
-- 站點:`src/WHc2pngServer.mjs:190-202`(建立)、`:292-317`(接上與註冊)、`:320`(`server.app.gate`)、`:213`、`:226`、`:263`、`:265`(`genFail` 四處)。
+- 站點:`src/WHc2pngServer.mjs:198-210`(建立)、`:300-325`(接上與註冊)、`:328`(`server.app.gate`)、`:221`、`:234`、`:271`、`:273`(`genFail` 四處)。
 - 盤點:Grep `server\.route\(` 於 `src/`(0 筆);Grep `gate\.route\(` 於 `src/WHc2pngServer.mjs`(程式碼 1 筆);Grep `return \{ err` 於 `src/`(0 筆);Grep `console\.` 於 `src/WHc2pngServer.mjs`(1 筆,啟動位址)。
 - 測試:`test/api-WHc2pngServerGate.test.mjs`(提示與其輸出處、無效之安全鍵、路由對照表與 `server.table()` 全等、逐路由未帶權杖者 401、`verify` 之各種結果、未宣告之路由、來源與主機、壞本體與未知路徑之全文、出圖失敗之回覆與紀錄皆不含原文);`test/api-WHc2pngServerPath.test.mjs`(R30)。
 
@@ -26,7 +58,7 @@
 - 請求端於等候中離開(回應物件之 `close` 事件)即讓出等候位置。兩種離開皆以 `null` 結束而**不拋錯**:已沒有可回覆之對象,拋錯者會被關卡記成伺服器端錯誤;離開之紀錄由關卡以 `aborted` 記一則。
 - 不用 wsemi `pmQueue`:它無法移除等候中之工作,已離開者之請求內容會留在記憶體到輪到它為止。`pmQueue` 提供移除後可改用(見 `sgud/feedback/feedback.md`)。
 - 預設之依據:同時 2 張依單張之記憶體用量訂定(R20 之實測表);50 個等候以每張約 2 秒、兩張並行推算約 50 秒消化完,落在 60 秒之等候時限內。
-- 站點:`src/_genDrawQueue.mjs`(全檔;進入前已離開者 `:42-44`,等候中離開者 `:51`);`src/WHc2pngServer.mjs:205`(建立)、`:257`(`queue.run`)、`:269-272`(離開者不回覆)。
+- 站點:`src/_genDrawQueue.mjs`(全檔;進入前已離開者 `:42-44`,等候中離開者 `:51`);`src/WHc2pngServer.mjs:213`(建立)、`:265`(`queue.run`)、`:277-280`(離開者不回覆)。
 - 盤點:Grep `WHc2png\(` 於 `src/WHc2pngServer.mjs` 之程式碼(1 筆,在 `queue.run` 之工作函數內)。
 - 測試:`test/api-WHc2pngServerLimit.test.mjs`(同時數之最大值與順序、已滿、`maxQueue: 0`、等候逾時、等候中離開、進入佇列前已離開〔解壓縮途中與非同步 `onPreHandler` 期間,各於有名額、須等候、等候已滿三種情形;停止中者以後者驗〕、離開佇列時計時器一併清除、連續失敗後仍可出圖、出圖中離開者名額仍占用);`test/api-WHc2pngServerGate.test.mjs`(各數值鍵之上下界、無效者取預設且預設確實生效)。
 
@@ -36,7 +68,7 @@
 - 大小關係:`payload` < `server` < `socket`。`server` 不小於 `socket` 時,連線先被中斷而請求端得不到回覆;`payload` 不小於 `server` 時,收本體逾時者得到的是 503 而不是 408。
 - 單次出圖須有時限:`opt.whOpt.timeout` 未給或無效(非大於 0 之有限數字)時補 `draw`,只補於服務所用之副本;`WHc2png` 本身不補(R18)。沒有它,永不結束之出圖會一直占著名額(R32),停止服務亦等不完(R34)。請求端之 `timeout` 仍不在白名單(R12)。
 - 請求逾時只結束回覆,不中止出圖:名額於出圖結束後才釋出;等候中者逾時即離開等候。
-- 站點:`src/_serverLimits.mjs:6-11`;`src/WHc2pngServer.mjs:145-148`(補值)、`:301-309`(路由設定)。
+- 站點:`src/_serverLimits.mjs:6-11`;`src/WHc2pngServer.mjs:145-148`(補值)、`:309-317`(路由設定)。
 - 盤點:Grep `[=:] serverLimits\.` 於 `src/`(4 筆,四個鍵各 1)。
 - 測試:`test/api-WHc2pngServerLimit.test.mjs`(路由之實際設定值、以縮小時限之副本驗到期之回覆與名額、交給出圖之 `timeout`、收本體逾時);`test/api-WHc2pngServerSecurity.test.mjs`(真瀏覽器:未給時 `attempt` 事件之 `timeout` 為 60000 且照常出圖)。改常數者須同改 README 與 JSDoc 所載之數字。
 
@@ -51,7 +83,7 @@
 - 等待有上限:每次出圖皆有時限(R33),最長約 `retry × (timeout + 25 秒) + 5 秒 × (retry - 1)`,預設約 265 秒;首次出圖正在下載瀏覽器時更久(下載不受 `whOpt.timeout` 限制)。`server.stop({ timeout })` 不縮短此等待。README 與 JSDoc 載明。
 - 停止後可以同一 `server` 再 `start()`:`onPreStart` 呼叫 `queue.open()` 恢復受理。有以 `server.route` 直接加入之路由者除外(R31)。
 - **測試替身之 `close()` 須使進行中而 `mode` 為 `'alive'` 之出圖以錯誤結束、不影響 `'single'` 者**(真 w-html2png 關閉常駐瀏覽器時即如此);只計次數之替身,對調順序照樣全綠。
-- 站點:`src/WHc2pngServer.mjs:322-339`;`src/_genDrawQueue.mjs:54-67`。
+- 站點:`src/WHc2pngServer.mjs:330-347`;`src/_genDrawQueue.mjs:54-67`。
 - 測試:`test/api-WHc2pngServerLimit.test.mjs`(執行中、等候中、停止中新到達者之回覆與 `close` 之次數與先後;`single` 模式超過 Hapi 預設 5 秒之停止時限;停止後再啟動;二個服務之一停止、同時停止、停止途中另一個啟動、啟動失敗、重複停止、停止後再啟動;停止於瀏覽器關閉完成後才完成);`test/api-WHc2pngServerSecurity.test.mjs`(真瀏覽器:第二張載入頁面時停止,仍得圖)。
 
 ### R35 安全相關之鍵不得以 `rd.read` 或寬鬆讀法取值
@@ -63,6 +95,18 @@
 - 站點:`src/WHc2pngServer.mjs:155-167`、`:169-179`、`:132-140`。
 - 盤點:Grep `rd\.read\(` 於 `src/WHc2pngServer.mjs`(1 筆,只用於分辨 `allowedOrigins` 之 `undefined` 與 `null`,在 `rd.strict` 之後)。`rdWh.read`、`rdBody.read` 讀的是繪圖設定與請求本體,不是安全相關之鍵,不在此限。
 - 測試:`test/api-WHc2pngServerGate.test.mjs`(四鍵之存取器拋錯各同步拋固定訊息而不啟動、`allowedOrigins` 之五格、`cors` 之各無效形狀)。
+
+### R37 出圖過程之紀錄與請求之紀錄同一出口(2026-12-31)
+
+- 規則:伺服器端 `opt.whOpt.funLog` 未給(或非函數)時沿用服務之 `opt.funLog`,`opt.whOpt.logDetail` 未給(或非布林)時沿用服務之 `opt.logDetail`;`opt.whOpt` 有給者優先。故出圖過程之紀錄(w-html2png 之標籤,格式同為 `(label, safe, detail)`)與請求之紀錄依同一組設定輸出:給了 `opt.funLog` 者只交給它,皆未給者照舊寫主控台(只含標籤與安全摘要)。
+- 請求端不得給 `funLog`、`logDetail`(R12)。`funLog` 拋錯或回傳被拒絕之 Promise 時,回覆與服務照常(由 w-html2png 與本套件所用之 wsemi `getDiag` 處置)。
+- 理由:原只轉傳 `opt.whOpt` 所給者,給了 `opt.funLog` 之服務仍於主控台輸出出圖之警告,而 `opt.funLog` 收不到失敗之原因。
+- 站點:`src/WHc2pngServer.mjs`(`queueTimeoutMs` 之後、建立關卡之前,寫入 `whOptServer` 副本)。
+- 測試:`test/api-WHc2pngServerGate.test.mjs`(各種組合之輸出處、`opt.whOpt` 優先、無效者視為未給、`funLog` 失敗後服務照常、請求端所給者列入 `ignoredWhOpt`)。
+
+### 變異(2026-12-31,R37 之改動行,主控之變異工具 mutcheck)
+
+指令:`--files src/WHc2pngServer.mjs --test-files test/api-WHc2pngServerGate.test.mjs --default-fns rd:1,strict:1,strictInt:1,int:1 --test-timeout 15000 --bail`(不抽樣,斷網守門攔下 0 次)。摘要:`killed 6/6 survived 0 timeout 0 invalid 0 base-reds 0`。手寫變異 5 個(改為一律覆寫、各拿掉一鍵、請求端可給 `funRetry`)皆被殺,見 `rulebook_input.md`〈變異〉。
 
 ### 變異(2026-12-30,R12、R23、R24、R34 之改動行,主控之變異工具 mutcheck)
 

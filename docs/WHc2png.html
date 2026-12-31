@@ -86,7 +86,7 @@
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WHc2png.mjs.html">WHc2png.mjs</a>, <a href="WHc2png.mjs.html#line317">line 317</a>
+        <a href="WHc2png.mjs.html">WHc2png.mjs</a>, <a href="WHc2png.mjs.html#line343">line 343</a>
     </li></ul></dd>
     
 
@@ -323,7 +323,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入Highcharts設定物件或字串：給予物件時依JSON傳入網頁，函數與值為undefined之成員不傳入(陣列內者成為null)，需要函數(如formatter)者改給字串，空物件為有效(以Highcharts之預設繪製無數據之圖)；給予字串時為於網頁內執行之程式碼，須自行宣告opt為設定物件(如let opt = { … }，只寫出或回傳設定物件而未宣告opt者無效)且不得含字面之「&lt;/script&gt;」；未給或null取預設，其餘(空字串、數字、陣列等)即reject；網頁內沒有畫出圖表者(字串之語法錯誤、執行時拋錯、未宣告opt、opt不是物件，或圖表種類未包含於所注入之Highcharts等)依whOpt.retry重試後reject，預設{}</p></td>
+            <td class="description last"><p>輸入Highcharts設定物件或字串：給予物件時依JSON傳入網頁，函數與值為undefined之成員不傳入(陣列內者成為null)，需要函數(如formatter)者改給字串，空物件為有效(以Highcharts之預設繪製無數據之圖)；給予字串時為於網頁內執行之程式碼，須自行宣告opt為設定物件(如let opt = { … }，只寫出或回傳設定物件而未宣告opt者無效)且不得含字面之「&lt;/script&gt;」；未給或null取預設，其餘(空字串、數字、陣列等)即reject；網頁內沒有畫出圖表者(字串之語法錯誤、執行時拋錯、未宣告opt、opt不是物件，或圖表種類未包含於所注入之Highcharts等)即reject而不再重試，惟給了whOpt.scriptsHead者依whOpt.retry重試、給了whOpt.funRetry者由其判定，預設{}</p></td>
         </tr>
 
     
@@ -589,7 +589,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入插入head內執行js程式碼字串或陣列，非字串非陣列(null、數字、物件、布林)或空字串視為未給，預設''</p></td>
+            <td class="description last"><p>輸入插入head內執行js程式碼字串或陣列，非字串非陣列(null、數字、物件、布林)、空白字串，或陣列含非字串亦非有限數字之元素(如[null])者整個視為未給，預設''</p></td>
         </tr>
 
     
@@ -632,7 +632,47 @@
                 </td>
             
 
-            <td class="description last"><p>輸入於dom末插入執行js程式碼字串或陣列，於繪圖程式碼之前執行，非字串非陣列(null、數字、物件、布林)或空字串視為未給，預設''</p></td>
+            <td class="description last"><p>輸入於dom末插入執行js程式碼字串或陣列，於繪圖程式碼之前執行，視為未給之情形同whOpt.execJsHead，預設''</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>funPageWait</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">function</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>null</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入於網頁內執行以判定是否可截圖之函數，每200毫秒執行一次，回傳真值後才檢查有無畫出圖表並截圖，可為非同步函數(以解析後之值判定)，不可為產生器函數，不可用函數外之變數；須回傳值，拋錯或合計逾60秒視為該次嘗試失敗；供圖表於網頁載入後才畫出者使用，給了而非函數視為未給，預設null</p></td>
         </tr>
 
     
@@ -672,7 +712,47 @@
                 </td>
             
 
-            <td class="description last"><p>輸入失敗重試次數整數，預設3</p></td>
+            <td class="description last"><p>輸入失敗重試次數整數，沒有畫出圖表者預設不重試(見opt)，預設3</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>funRetry</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">function</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>null</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入每次嘗試失敗後是否再試之判定函數，格式為(err, { attempt, retry })=&gt;布林值，err為該次之失敗訊息字串，attempt為剛失敗者為第幾次(自1起)，retry為總次數，恰回傳false即以該次之失敗結束，其他值與拋錯皆繼續重試；只於尚有剩餘次數時呼叫，含沒有畫出圖表者，故字串opt於網頁內自行取得外部資料而須重試者給()=&gt;true；給了而非函數視為未給，預設null</p></td>
         </tr>
 
     
@@ -753,6 +833,86 @@
             
 
             <td class="description last"><p>輸入觀察回調函數，格式為(e)=&gt;{}，整包轉傳至w-html2png之opt.onTrace，e為凍結之事件物件{ type, ... }，於內部事件發生當下同步呼叫(供測試與診斷以事件而非等待時間同步)，其拋錯與回傳值皆忽略，預設null；事件type見w-html2png之opt.onTrace</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>funLog</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">function</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>null</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入紀錄輸出函數，出圖各步驟之失敗以(label, safe, detail)=&gt;{}呼叫(safe為步驟、第幾次嘗試與錯誤類型，detail為遮罩憑證後之原錯誤)，whOpt.debug之警告以(msg, info)=&gt;{}呼叫，給了則主控台不輸出這些紀錄；reject只含固定訊息，頁面內之原錯誤由此取得；未給時以console.warn輸出label與safe，預設null</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>logDetail</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Boolean</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>false</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入未給whOpt.funLog時，主控台是否以detail取代safe輸出布林值，須恰為true才生效，預設false</p></td>
         </tr>
 
     
@@ -876,6 +1036,46 @@
         </tr>
 
     
+
+        <tr>
+            
+                <td class="name"><code>debug</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Boolean</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>false</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入是否於whOpt之鍵給了而無效(改用預設或視為未給)時輸出警告布林值，須恰為true才生效，警告為固定詞彙(不含輸入值)，同一鍵每個行程只警告一次，預設false</p></td>
+        </tr>
+
+    
     </tbody>
 </table>
 
@@ -964,7 +1164,7 @@
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 30 2026 04:07:42 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 31 2026 19:20:44 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

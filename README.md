@@ -22,7 +22,7 @@ A package for Highcharts to png by chromium.
 
 | 名稱 | 參數 | 說明 |
 | --- | --- | --- |
-| WHc2png | [width], [height], [scale], [opt], [whOpt], [whOpt.mode], [whOpt.executablePath], [whOpt.stylesHead], [whOpt.scriptsHead], [whOpt.execJsHead], [whOpt.execJsPost], [whOpt.retry], [whOpt.timeout], [whOpt.onTrace], [whOpt.writeError], [whOpt.fdHtml], [whOpt.fdErr] | 開啟瀏覽器依照Highcharts設定檔(含數據)繪圖並儲存成png |
+| WHc2png | [width], [height], [scale], [opt], [whOpt], [whOpt.mode], [whOpt.executablePath], [whOpt.stylesHead], [whOpt.scriptsHead], [whOpt.execJsHead], [whOpt.execJsPost], [whOpt.funPageWait], [whOpt.retry], [whOpt.funRetry], [whOpt.timeout], [whOpt.onTrace], [whOpt.funLog], [whOpt.logDetail], [whOpt.writeError], [whOpt.fdHtml], [whOpt.fdErr], [whOpt.debug] | 開啟瀏覽器依照Highcharts設定檔(含數據)繪圖並儲存成png |
 | WHc2pngServer | [opt], [opt.port], [opt.apiName], [opt.host], [opt.token], [opt.verify], [opt.checkTimeoutMs], [opt.allowedOrigins], [opt.allowedHosts], [opt.cors], [opt.maxBytes], [opt.maxConcurrent], [opt.maxQueue], [opt.queueTimeoutMs], [opt.whOpt], [opt.whOpt.timeout], [opt.debug], [opt.logDetail], [opt.funLog] | 提供Highcharts設定檔(含數據)轉png圖服務 |
 
 <!-- wpt:api:end -->
@@ -181,7 +181,9 @@ testb()
 #### `opt` as an object or a text of code:
 - An object is passed to the page as JSON. Functions and members whose value is `undefined` are not passed (they become `null` in an array). Give a text instead when the settings need functions, such as `formatter`.
 - A text is JavaScript code executed in the page. It must declare `opt` by itself, for example `let opt = { ... }`; code that only gives or returns the settings without declaring `opt` draws nothing. It must not contain a literal `</script>`.
-- When no chart is drawn (a syntax error, an error thrown by the code, `opt` not declared or not an object, a chart type that is not in the bundled Highcharts, ...), the drawing is tried again according to `whOpt.retry`, and then rejects with an `Error` whose `code` is `E_INVALID_OPT` and whose message is `invalid opt: must draw a chart`. Use `retry: 1` to know it at once.
+- When no chart is drawn (a syntax error, an error thrown by the code, `opt` not declared or not an object, a chart type that is not in the bundled Highcharts, ...), the drawing rejects with an `Error` whose `code` is `E_INVALID_OPT` and whose message is `invalid opt: must draw a chart`. It is not tried again, except in the two cases below.
+    - `whOpt.scriptsHead` is given: it is tried again according to `whOpt.retry`, because an external script may have failed to load only that time.
+    - `whOpt.funRetry` is given: it decides. When your code gets external data in another way, such as a request made in the page, give `funRetry: () => true` to have it tried again.
 ```alias
 import WHc2png from 'w-hc2png'
 
@@ -201,8 +203,34 @@ let genOpt = function() {
 }
 let opt = genOpt()
 `
-let b64 = await WHc2png(500, 400, 3, opt, { retry: 1 })
+let b64 = await WHc2png(500, 400, 3, opt)
 ```
+
+#### Charts drawn later (`whOpt.funPageWait`) and trying again (`whOpt.funRetry`):
+- `funPageWait` is a function executed in the page every 200 milliseconds until it gives a true value; only then is the page checked for a chart and the picture taken. It can be an async function, whose settled value is used. It must return a value, can not use variables outside of itself, and fails the attempt when it throws or takes more than 60 seconds in total. A generator function can not be used.
+- `funRetry` is called as `(err, { attempt, retry })` after each failed attempt while attempts are left, where `err` is the message of that failure. Returning exactly `false` ends the drawing with that failure; any other value goes on.
+```alias
+import WHc2png from 'w-hc2png'
+
+let opt = `
+let opt = null
+setTimeout(function() {
+    Highcharts.chart('hc', {
+        plotOptions: { series: { animation: false } }, //without this, the picture may be taken before the animation ends
+        series: [{ data: [1, 3, 2, 4] }],
+    })
+    window.isDrawn = true
+}, 1000)
+`
+let b64 = await WHc2png(500, 400, 3, opt, {
+    funPageWait: () => window.isDrawn === true,
+    funRetry: (err, { attempt }) => attempt < 2, //at most 2 attempts, whatever the failure is
+})
+```
+
+#### Logs of the drawing (`whOpt.funLog`, `whOpt.logDetail`, `whOpt.debug`):
+- A rejection only has a fixed text. The original error of a failed step (launching the browser, `funPageWait`, taking the picture, ...) is given to `funLog(label, safe, detail)`; `safe` has the step, the attempt and the type of the error, and `detail` is the error with credentials masked. Without `funLog`, `label` and `safe` are written to the console by `console.warn`, or `detail` instead of `safe` when `logDetail` is `true`.
+- With `debug: true`, an option that is given but not used because it is invalid is reported once, as `(msg, info)` to `funLog` or by `console.warn`. The message does not contain the given value.
 
 #### Time limit for one drawing (`whOpt.timeout`):
 `whOpt` is passed through to `w-html2png` as a whole, so its `opt.timeout` (milliseconds allowed for each attempt) and `opt.onTrace` (observation callback) can be given in `whOpt`. Without `timeout` nothing changes (no time limit). See `w-html2png` for the full semantics (what happens to the browser when an attempt times out, the extra time the clean-up may take, and the events passed to `onTrace`).
@@ -234,6 +262,7 @@ let opt = {
     // cors: { credentials: true }, //Hapi cors settings other than origin
     // maxBytes: 10485760, maxConcurrent: 2, maxQueue: 50, queueTimeoutMs: 60000, //limits, see the notes below
     // whOpt: { executablePath: '...', retry: 3, timeout: 60000, writeError: false, fdErr: './_convertTemp' }, //server-side drawing options
+    // funLog: (label, safe, detail) => {}, //receives the logs of the requests and of the drawings, instead of the console
 }
 WHc2pngServer(opt)
 
@@ -292,7 +321,7 @@ failure: status 4xx or 5xx, { err: '...', code: '...' },
 plus data: { ignoredWhOpt: [...] } when opt is invalid or the drawing fails, and the request whOpt contains keys that are not accepted
 ```
 
-Check the HTTP status first, then branch on `code`. `err` is a fixed text; the reason of a failed drawing is only in the server log (`logDetail: true` or `funLog`).
+Check the HTTP status first, then branch on `code`. `err` is a fixed text; the reason of a failed drawing is only in the server log (`logDetail: true` or `funLog`). The logs of the drawings go to the same place as the logs of the requests: `opt.funLog` when it is given, otherwise the console, with details when `opt.logDetail` is `true`. Give `funLog` or `logDetail` in the server-side `opt.whOpt` to have them handled in another way.
 
 This applies to every failure that the service replies to. The connection is closed without a reply when a body larger than `maxBytes` is sent with chunked transfer encoding, or when the body is not completed within the time limit. A request that is not valid HTTP, an HTTP/1.1 request without a `Host` header, headers that are too long and an unknown value of `Expect` do not reach the service: Node answers them itself with 400 or 417, without a JSON body, and they are not logged.
 
@@ -326,9 +355,9 @@ Servers in the same process share one resident browser. It is closed by the last
 - Four limits keep the use of memory and time bounded: `maxBytes` (size of a request body, also after decompression) prevents a single request from using up the memory; `maxConcurrent` is the number of drawings at the same time; `maxQueue` is the number of requests waiting for a drawing; `queueTimeoutMs` is the longest wait. The bodies of waiting requests stay in memory, so lower `maxQueue` when you raise `maxBytes`. An invalid value takes the default. Each server instance counts its own drawings.
 - A request whose client leaves before its drawing starts is not drawn and gives up its place at once. A drawing whose request has timed out, or whose client leaves after it starts, keeps running and keeps its place until it ends. Each attempt of a drawing is limited to 60 seconds unless the server-side `whOpt.timeout` is given.
 - `opt` given as a string, and `whOpt.execJsHead` / `whOpt.execJsPost`, are JavaScript executed in a Chrome launched with `--no-sandbox`. This is inherent to the feature: anyone who can call the API can run arbitrary JavaScript in that browser.
-- `allowedOrigins` defaults to `'*'`, so any web page opened by a user on the same machine/network can call the API from the browser. Use `allowedOrigins: []` when calls from web pages are not needed, or list the allowed origins, for example `allowedOrigins: ['https://example.com']`. Each one must be exactly what the browser sends; patterns such as `https://*.example.com` are not supported. List them in the form given by `new URL(v).origin`, which for http and https origins means a lower-case host, no default port and no trailing slash. `null` and custom schemes (such as `app://` in desktop or mobile shells) can not be listed; use `'*'` with `token` or `verify` for them. A request from another origin gets 403 and nothing is drawn; a request without an Origin header is not affected. An invalid value throws synchronously and the server does not start, and so does `allowedOrigins: undefined` (for example an allow list that was not loaded).
+- `allowedOrigins` defaults to `'*'`, so any web page opened by a user on the same machine/network can call the API from the browser. Use `allowedOrigins: []` when calls from web pages are not needed, or list the allowed origins, for example `allowedOrigins: ['https://example.com']`. Each one must be exactly what the browser sends; patterns such as `https://*.example.com` are not supported. List them in the form given by `new URL(v).origin`, which for http and https origins means a lower-case host, no default port and no trailing slash. An origin of a custom scheme used by desktop or mobile shells can be listed as well, such as `app://main` or `capacitor://localhost`: lower case, with a port when there is one, without a path or a trailing slash. `null` (what a browser sends for `file:` pages and sandboxed frames) can not be listed; use `'*'` with `token` or `verify` for it. A request from another origin gets 403 and nothing is drawn; a request without an Origin header is not affected. An invalid value throws synchronously and the server does not start, and so does `allowedOrigins: undefined` (for example an allow list that was not loaded).
 - `cors` only takes the Hapi cors settings other than `origin` (`credentials`, `maxAge`, `additionalHeaders`, `additionalExposedHeaders`, ...), and only applies to the drawing route. A boolean, an object with an `origin` key, or settings that Hapi does not accept throw synchronously.
-- From the request, `whOpt` only accepts `mode`, `scriptsHead`, `stylesHead`, `execJsHead`, `execJsPost`. Settings that involve paths, processes or file writes (such as `executablePath`, `modeHeadless`, `retry`, `timeout`, `writeError`, `fdHtml`, `fdErr`) are ignored and listed in the response field `ignoredWhOpt` (`data.ignoredWhOpt` when the request fails); provide them on the server side via `WHc2pngServer({ whOpt })`. `mode` is used only when it is exactly `'single'` or `'alive'`; any other value is treated as not given, and the server-side `whOpt.mode` (default `'alive'`) is used. `timeout` is ignored from the request because an attempt that times out may close (or force-kill) the resident browser shared by all requests, failing the concurrent ones; the server-side `whOpt.timeout` cannot be lengthened or shortened by a request.
+- From the request, `whOpt` only accepts `mode`, `scriptsHead`, `stylesHead`, `execJsHead`, `execJsPost`. Settings that involve paths, processes or file writes (such as `executablePath`, `modeHeadless`, `retry`, `timeout`, `writeError`, `fdHtml`, `fdErr`), and the functions and settings of logs (`funPageWait`, `funRetry`, `funLog`, `logDetail`), are ignored and listed in the response field `ignoredWhOpt` (`data.ignoredWhOpt` when the request fails); provide them on the server side via `WHc2pngServer({ whOpt })`. `mode` is used only when it is exactly `'single'` or `'alive'`; any other value is treated as not given, and the server-side `whOpt.mode` (default `'alive'`) is used. `timeout` is ignored from the request because an attempt that times out may close (or force-kill) the resident browser shared by all requests, failing the concurrent ones; the server-side `whOpt.timeout` cannot be lengthened or shortened by a request.
 
 ## 用法
 前置條件:未給 `whOpt.executablePath` 時,首次出圖經 w-html2png 取得免安裝 Chrome(下載約 200MB,只支援 Windows);可先呼叫 w-html2png 之 `ensureBins()` 取得.
@@ -356,11 +385,21 @@ test()
 
 ## Breaking changes
 
+### Versions after 1.1.91: no more attempts without a chart, `whOpt.funPageWait`, arrays of additional code and logs of the server
+
+| # | Before | Now | What to do |
+|---|---|---|---|
+| 1 | When no chart was drawn, `WHc2png` tried again according to `whOpt.retry`, which took about 13 seconds by default, and then rejected with `E_INVALID_OPT` | It rejects with the same error after the first attempt. It is still tried again when `whOpt.scriptsHead` is given. Other failures are tried again as before | Nothing in most cases; `retry: 1` that was only given to fail at once can be removed. When your code gets external data in another way and needs to be tried again, give `funRetry: () => true`, which gives the old behavior. For the server, give it in the server-side `opt.whOpt` |
+| 2 | An async `whOpt.funPageWait` was called once, and the picture was taken when it settled, whatever its value was | Its settled value is used in the same way as the value of a normal function: a true value takes the picture, any other value calls it again after 200 milliseconds, and the attempt fails after 60 seconds | Return `true` at the end of an async `funPageWait`. One that returns nothing now fails |
+| 3 | In `whOpt.funPageWait` written as `function () {}`, `this` was a function | `this` is `window`, or `undefined` in strict mode | Use `window` instead of `this` to keep values between calls |
+| 4 | When an array given as `whOpt.execJsHead` or `whOpt.execJsPost` had an item that is neither a text nor a finite number, such as `[null]`, no chart was drawn | The whole array is treated as not given, and the chart is drawn without it. With `debug: true` a warning is given | Remove such items, for example `[code].filter(Boolean)` |
+| 5 | The server always wrote the logs of the drawings (labels that start with `w-html2png:`) to the console, even when `opt.funLog` was given | They are given to `opt.funLog`, and follow `opt.logDetail`, unless `funLog` or `logDetail` is given in the server-side `opt.whOpt` | An `opt.funLog` that assumes that all labels start with `[w-hc2png]` should accept these labels as well. With `logDetail: true`, the console also has the original errors of the drawings |
+
 ### Versions after 1.1.90: drawings without a chart, `mode` of a request and sizes with decimals
 
 | # | Before | Now | What to do |
 |---|---|---|---|
-| 1 | When no chart was drawn (a text `opt` with a syntax error, that throws, or that does not declare `opt` as an object; an `opt` with an unknown chart type; ...), `WHc2png` resolved a blank image, and the server replied 200 with it | `WHc2png` rejects with an `Error` whose `code` is `E_INVALID_OPT` and whose message is `invalid opt: must draw a chart`; the server replies 400 `invalidOpt` with the same text. It is tried again according to `whOpt.retry` first, which takes about 13 seconds by default | Make sure that a text `opt` declares `opt`, such as `let opt = { ... }`. Give `retry: 1` to fail at once. When your code draws the chart later than the page is loaded, wait for it with `whOpt.funPageWait`, a function that is called again until it returns true (an async function is called once, and the picture is taken when it settles, whatever its value is). Code that draws by itself, or puts its own content in the chart container (`#hc`), works as before; content put only outside of the container, without any chart, is treated as no chart |
+| 1 | When no chart was drawn (a text `opt` with a syntax error, that throws, or that does not declare `opt` as an object; an `opt` with an unknown chart type; ...), `WHc2png` resolved a blank image, and the server replied 200 with it | `WHc2png` rejects with an `Error` whose `code` is `E_INVALID_OPT` and whose message is `invalid opt: must draw a chart`; the server replies 400 `invalidOpt` with the same text. It is tried again according to `whOpt.retry` first, which takes about 13 seconds by default (changed again after 1.1.91, see row 1 of the section above) | Make sure that a text `opt` declares `opt`, such as `let opt = { ... }`. Give `retry: 1` to fail at once. When your code draws the chart later than the page is loaded, wait for it with `whOpt.funPageWait`, a function that is called again until it returns true (an async function was called only once; changed again after 1.1.91, see row 2 of the section above). Code that draws by itself, or puts its own content in the chart container (`#hc`), works as before; content put only outside of the container, without any chart, is treated as no chart |
 | 2 | In a request, a `whOpt.mode` that is empty, `null` or not a text was drawn in `alive` mode even when the server-side `whOpt.mode` was `'single'`, and any other text was drawn in `single` mode. A server-side `whOpt.mode` with another text was drawn in `single` mode | Only exactly `'single'` or `'alive'` is used. In a request, any other value is treated as not given, and the server-side `mode` is used; on the server side it is `'alive'` | Check the spelling of `mode` |
 | 3 | A `width` or `height` with decimals was rounded only when the page was opened, so the output could be slightly above 64,000,000 pixels | They are rounded first, and the rounded sizes are used for the limit, the chart container and the output. An output that is above the limit after rounding takes the defaults | Nothing for integers. A chart with decimals in its sizes may differ by less than 1 pixel |
 | 4 | Changing an array inside `opt.whOpt` (such as `stylesHead`) after `WHc2pngServer` was called affected the running server | The arrays are copied as well | Give the final settings when you start the server |
@@ -372,7 +411,7 @@ To find the code to check before upgrading, search your project, for example `gi
 
 | # | Before | Now | What to do |
 |---|---|---|---|
-| 1 | `opt.cors` took a boolean or Hapi cors settings. Settings that Hapi does not accept rejected the returned promise, and `{}` threw synchronously. `origin` could list `null`, custom schemes (such as `app://` in desktop or mobile shells), and origins with an upper-case host, a default port or a trailing slash | `opt.cors` only takes the settings other than `origin`; a boolean, an object with an `origin` key, or settings that Hapi does not accept throw synchronously, and `{}` is valid and does not limit the origins. Origins are decided by `opt.allowedOrigins`, and a request from another origin gets 403 without being executed. It takes origins in the form given by `new URL(v).origin` (for http and https: a lower-case host, no default port, no trailing slash); `null`, custom schemes and any other form throw synchronously at start, and so does `allowedOrigins: undefined` (as `{ origin: undefined }` did) | See the table below. Each origin must be exactly what the browser sends; patterns such as `https://*.example.com` are not supported. When you only handled a wrong `cors` by `.catch`, also catch the synchronous error |
+| 1 | `opt.cors` took a boolean or Hapi cors settings. Settings that Hapi does not accept rejected the returned promise, and `{}` threw synchronously. `origin` could list `null`, custom schemes (such as `app://` in desktop or mobile shells), and origins with an upper-case host, a default port or a trailing slash | `opt.cors` only takes the settings other than `origin`; a boolean, an object with an `origin` key, or settings that Hapi does not accept throw synchronously, and `{}` is valid and does not limit the origins. Origins are decided by `opt.allowedOrigins`, and a request from another origin gets 403 without being executed. It takes origins in the form given by `new URL(v).origin` (for http and https: a lower-case host, no default port, no trailing slash) and origins of custom schemes such as `app://main` (lower case, no path, no trailing slash); `null` and any other form throw synchronously at start, and so does `allowedOrigins: undefined` (as `{ origin: undefined }` did) | See the table below. Each origin must be exactly what the browser sends; patterns such as `https://*.example.com` are not supported. When you only handled a wrong `cors` by `.catch`, also catch the synchronous error |
 | 2 | Invalid input and failed drawings replied HTTP 200 with `{ err }` | 400, 401, 403, 404, 408, 413, 415, 500 or 503 with `{ err, code[, data] }` | Check the HTTP status first, then branch on `code`. With axios and other clients that throw for a status other than 2xx, read `response.data` of the error |
 | 3 | `err` of a failed drawing was the original error text | `err` is always `can not generate png` | Find the reason on the server: `logDetail: true` or `funLog` |
 | 4 | `ignoredWhOpt` was at the top level of a failure reply | It is in `data.ignoredWhOpt` | Read the new place; it is unchanged in a successful reply |
@@ -400,7 +439,8 @@ How to change `opt.cors`:
 | `{ origin: ['https://example.com'], ...others }` | `allowedOrigins: ['https://example.com'], cors: { ...others }` |
 | `{ origin: ['*'], ...others }`, `{ origin: 'ignore', ...others }` | `cors: { ...others }`, with `allowedOrigins` not given or `'*'` (not `['*']` or `'ignore'`). With the old `'ignore'`, `access-control-allow-origin` changes from `*` to the origin of the request |
 | `origin` with an upper-case host, a default port or a trailing slash, such as `'https://Example.com:443/'` | the form given by `new URL(v).origin`, such as `allowedOrigins: ['https://example.com']` |
-| `origin` with `null` or a custom scheme, such as `['app://x']` | can not be listed: `allowedOrigins` not given or `'*'`, with `token` or `verify` set |
+| `origin` with a custom scheme, such as `['app://main']` | the same text in lower case, without a path or a trailing slash, such as `allowedOrigins: ['app://main']` |
+| `origin` with `null` | can not be listed: `allowedOrigins` not given or `'*'`, with `token` or `verify` set |
 
 ### Versions after 1.1.85: `cors`, `whOpt`, `opt` and server start errors
 
