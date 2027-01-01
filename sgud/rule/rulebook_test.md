@@ -53,7 +53,8 @@
 | `test/unit-buildScript.test.mjs` | unit | R3(不用 Chrome) |
 | `test/unit-inject.test.mjs` | unit | R7、R8、R19(隱式取得者) |
 | `test/api-WHc2pngServerSecurity.test.mjs` | api(埠 9022–9028;真瀏覽器) | R12、R13、R14、R17、R19(`before` 取 chrome 路徑)、R18(請求端 `timeout` 不放寬亦不收緊,埠 9027、9028)、R33(預設之單次時限)、R34(出圖中停止服務) |
-| `test/api-WHc2pngServerGate.test.mjs` | api(埠 9040–9044;src 副本搭配替身 w-html2png,不起瀏覽器,全平台) | R11、R12、R14、R23–R26、R29(`rulebook_input.md`)、R31、R35、R37(`rulebook_server.md`) |
+| `test/api-WHc2pngServerGate.test.mjs` | api(埠 9040–9044;src 副本搭配替身 w-html2png,不起瀏覽器,全平台) | R11、R12、R14、R23–R26、R29(`rulebook_input.md`)、R31、R35、R37、R38(`rulebook_server.md`) |
+| `test/api-WHc2pngServerCwd.test.mjs` | api(埠 9050;子行程,執行檔為不可執行之文字檔而不起瀏覽器;非 Windows `skip`) | R38(`rulebook_server.md`) |
 | `test/api-WHc2pngServerLimit.test.mjs` | api(埠 9046–9049;同上) | R32、R33、R34(`rulebook_server.md`) |
 | `test/unit-WHc2pngOpt.test.mjs` | unit(真 Chrome,alive;非 Windows `skip`) | R20、R21、R22、R27、R28(`rulebook_input.md`)、R19(`before` 取得) |
 | `test/unit-WHc2pngInput.test.mjs` | unit(src 副本搭配替身 w-html2png,不起瀏覽器,全平台) | R8、R11、R18(不代補 `timeout`)、R20、R21、R22、R27、R28(`rulebook_input.md`) |
@@ -70,6 +71,7 @@
 | `test/tools/serverCopy.mjs` | 輔助(非測試檔) | R31–R35(`makeServerCopy`:src 副本與替身 w-html2png,出圖之開始與結束由測試控制,替身之 `close()` 使進行中之 `alive` 出圖失敗〔R34〕;另有請求、紀錄與主控台輸出之收集) |
 | `test/tools/pageOpt.mjs` | 輔助(非測試檔) | R8(執行交給 w-html2png 之程式碼中宣告 `opt` 之部分,取得頁面內之 `opt`) |
 | `test/tools/pageWait.mjs` | 輔助(非測試檔) | R11(以最小之假頁面執行交給 w-html2png 之 `funPageWait`;`failWait` 仿 w-html2png 之失敗回報,`drawRetry` 仿其重試與詢問 `funRetry` 之次序) |
+| `test/tools/childServerCwd.mjs` | 輔助(非測試檔;子行程) | R38(於甲夾建立服務後切換至乙夾,才送一次請求) |
 | `test/tools/childServer.mjs` | 輔助(非測試檔;子行程) | R30(以指定設定起動 `WHc2pngServer`,IPC 斷開即結束;只供不出圖之請求) |
 | `test/tools/chromeTrace.mjs` | 輔助(非測試檔;CLI) | R19(`judgeTrace`:判讀 `W_HC2PNG_CHROME_TRACE` 事件檔是否只下載一次) |
 | `test/tools/buildCopy.mjs` | 輔助(非測試檔) | R1、R2、R3、R5(`makeBuildCopy`/`runToolg`:副本並指定 cwd 執行 toolg 腳本,dspec 規則 4) |
@@ -95,6 +97,6 @@
 | R16 | 已套 | `package.json:16` |
 | R17 | 已套(對 w-html2png 之深層匯入 0 處) | `test/tools/chromeExe.mjs`(唯一取 chrome 路徑處,`import WHtml2png from 'w-html2png'`)、`test/unit-dist.test.mjs`、`test/unit-hcResolve.test.mjs`、`test/api-WHc2pngServerSecurity.test.mjs` 之 `before`;`src/WHc2png.mjs:14` |
 | R18 | 已套 | `src/WHc2png.mjs:502`(整包轉傳)、`:194-195`(JSDoc);`src/WHc2pngServer.mjs:23`(白名單不含 `timeout`) |
-| R31–R35、R37 | 已套 | 見 `rulebook_server.md` 各條之站點 |
+| R31–R35、R37、R38 | 已套 | 見 `rulebook_server.md` 各條之站點 |
 | R36 | 已套 | 見 `rulebook_draw.md` |
 | R19 | 已套(使用 Chrome 之測試檔 12 檔皆於 `before` 取得 12/12,2026-12-11 第 1056 項新增 `unit-WHc2pngOpt`、`api-WHc2pngServerOpt` 二檔,2026-12-23 第 1499 項新增 `api-WHc2pngServerStart`,2026-12-30 新增 `unit-WHc2pngDraw`;`ensureBins(`/`fsEnsureBins(` 於 `chromeExe.mjs` 以外 0 處);刻意不套:`unit-buildScript`(不用 Chrome)、`unit-chromeAcquire`(以替身驗證接線;其子行程之取得經共用工具,不列入接線掃描) | 取得點 `test/tools/chromeExe.mjs:28`(`CHROME_ACQUIRE_OPT`)、`:32`(`chromeBudgetMs`)、`:53,:59`(`chromeBudgetNow`、`CHROME_BUDGET_MS`)、`:63`(`applyChromeBudget`)、`:103`(`ensureChromeBins`:只經公開入口)、`:110`(`acquireChrome`)、`:129,:140`(`getChromeInfo`/`getChromeExe`);呼叫點(皆 `before` 內,明給者置於 hook 首句):`test/unit-WHc2png.test.mjs:124`、`unit-inject.test.mjs:75`、`api-WHc2pngServer.test.mjs:85`(隱式者)、`api-WHc2pngServerSecurity.test.mjs:92`、`unit-dist.test.mjs:82`、`unit-hcResolve.test.mjs:46`、`unit-whOptTimeout.test.mjs:39`、`unit-publicEntry.test.mjs:91`、`unit-WHc2pngOpt.test.mjs:96`、`api-WHc2pngServerOpt.test.mjs:116`、`api-WHc2pngServerStart.test.mjs:135`、`unit-WHc2pngDraw.test.mjs:38`(後四者為隱式者)。盤點指令:Grep `await getChrome(Exe\|Info)\(this\)` 於 `test/*.test.mjs`;Grep `WHtml2png\s*\.\s*ensureBins\s*\(\|fsEnsureBins\s*\(` 於 `test/`(僅 `chromeExe.mjs` 與 `unit-chromeAcquire` 之說明字串) |

@@ -181,9 +181,11 @@ testb()
 #### `opt` as an object or a text of code:
 - An object is passed to the page as JSON. Functions and members whose value is `undefined` are not passed (they become `null` in an array). Give a text instead when the settings need functions, such as `formatter`.
 - A text is JavaScript code executed in the page. It must declare `opt` by itself, for example `let opt = { ... }`; code that only gives or returns the settings without declaring `opt` draws nothing. It must not contain a literal `</script>`.
+- A chart or other content that your code puts in `#hc` by itself is drawn as well, also when it is in an open shadow root of `#hc` (`attachShadow({ mode: 'open' })`). A closed shadow root can not be read from outside, so it counts as no chart.
 - When no chart is drawn (a syntax error, an error thrown by the code, `opt` not declared or not an object, a chart type that is not in the bundled Highcharts, ...), the drawing rejects with an `Error` whose `code` is `E_INVALID_OPT` and whose message is `invalid opt: must draw a chart`. It is not tried again, except in the two cases below.
     - `whOpt.scriptsHead` is given: it is tried again according to `whOpt.retry`, because an external script may have failed to load only that time.
     - `whOpt.funRetry` is given: it decides. When your code gets external data in another way, such as a request made in the page, give `funRetry: () => true` to have it tried again.
+- With `whOpt.rejectOnPageError: true`, a page with errors always rejects with the message of `w-html2png`, such as `page error: x is not defined in fun(page)`, whether a chart is drawn or not. This failure is tried again according to `whOpt.retry`. Without an error of the page, no chart is the same failure as above (`E_INVALID_OPT`).
 ```alias
 import WHc2png from 'w-hc2png'
 
@@ -384,6 +386,14 @@ test()
 ```
 
 ## Breaking changes
+
+### Versions after 1.1.92: charts in a shadow root, messages of page errors and relative paths of the server
+
+| # | Before | Now | What to do |
+|---|---|---|---|
+| 1 | A text `opt` that drew only in an open shadow root of `#hc` rejected with `E_INVALID_OPT` | The picture is given, as for other content that the code puts in `#hc`. An empty shadow root, or a closed one, still rejects with `E_INVALID_OPT` | Nothing |
+| 2 | With `whOpt.rejectOnPageError: true`, when no chart was drawn and the page had errors, the message started with `funPageWait failed (Error) in fun(page)`, and the errors of the page were in the second line together with a text of this package | The message has only the errors of the page, such as `page error: x is not defined in fun(page)`, the same as from `w-html2png`. The `err` given to `whOpt.funRetry` is the same. When no chart was drawn and the page had no errors, the drawing rejects with `E_INVALID_OPT` and is not tried again, the same as without `rejectOnPageError`. All other messages are unchanged | When you check this message by its first line, look for `page error:` instead |
+| 3 | A relative `fdHtml`, `fdErr` or `executablePath` in the server-side `opt.whOpt`, and the default folder `./_convertTemp`, belonged to the working directory at the time of each request | They belong to the working directory at the time when `WHc2pngServer(opt)` is called | Nothing, if the working directory does not change. Otherwise give absolute paths |
 
 ### Versions after 1.1.91: no more attempts without a chart, `whOpt.funPageWait`, arrays of additional code and logs of the server
 

@@ -134,7 +134,7 @@
 | WHc2png | `whOpt` 本身 | 已改(R27,第 1499 項) | 原「效果等同未給而不改」之判斷未考慮類別實例(屬性照用)與 w-html2png 之嚴格鍵 |
 | WHc2png | `whOpt.execJsHead`、`execJsPost` | 已改(R21) | WHc2png 須與自身之程式碼合併,屬本套件之取值 |
 | WHc2png | `whOpt.funPageWait`、`funLog`、`logDetail` | 已改(R11,2026-12-30) | WHc2png 須於頁面完成後檢查有無圖表,並由紀錄認出該失敗;給了而非函數之 `funPageWait` 視為未給(`debug` 時由本套件提示) |
-| WHc2png | `whOpt` 之其餘鍵(`mode`、`executablePath`、`stylesHead`、`scriptsHead`、`retry`、`timeout`、`onTrace`、`writeError`、`fdHtml`、`fdErr` 等) | 不改 | 整包轉傳 w-html2png 由其檢測(R18,單一擁有者);w-html2png 之問題記於 feedback |
+| WHc2png | `whOpt` 之其餘鍵(`mode`、`executablePath`、`stylesHead`、`scriptsHead`、`retry`、`timeout`、`onTrace`、`writeError`、`fdHtml`、`fdErr` 等) | 不改 | 整包轉傳 w-html2png 由其檢測(R18,單一擁有者);w-html2png 之問題記於 feedback。Server 於建立當下將三個路徑類鍵轉為絕對(R38),是否有效仍由 w-html2png 判定 |
 | Server | `opt` 本身、`port` | 已改(R23) | — |
 | Server | `apiName` | 已改(HC4:改 `rd`,移除多餘之 `cstr`) | 非字串或空字串取 `'api'`(同前;給定值之路由由測試驗);含 Hapi 路徑不允許之字元(如空白)時以固定訊息 reject(R29) |
 | Server | `host` | 已改(改 `rd`,行為同前) | 格式不合或無法解析之主機名以固定訊息 reject(R29) |

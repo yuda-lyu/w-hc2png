@@ -12,10 +12,10 @@ function genNode(marks = []) {
 }
 
 
-//genPage, 建立假頁面: nodes為圖表容器之子節點(null代表容器已被移除), charts為Highcharts.charts(undefined代表沒有Highcharts), more為頁面之其他全域變數
+//genPage, 建立假頁面: nodes為圖表容器之子節點(null代表容器已被移除), shadow為容器之open Shadow DOM之子節點(未給代表沒有Shadow DOM或其mode為closed, 真頁面此時shadowRoot皆為null), charts為Highcharts.charts(undefined代表沒有Highcharts), more為頁面之其他全域變數
 //  回傳函數call(whOpt), 執行一次funPageWait(同一頁面可重複呼叫, 同w-html2png之輪詢), 回傳其回傳值, 拋錯者原樣拋出
-function genPage({ nodes = [], charts, ...more } = {}) {
-    let el = nodes === null ? null : { childNodes: nodes }
+function genPage({ nodes = [], shadow, charts, ...more } = {}) {
+    let el = nodes === null ? null : { childNodes: nodes, shadowRoot: shadow === undefined ? null : { childNodes: shadow } }
     let page = { document: { getElementById: (id) => (id === 'hc' ? el : null) }, ...more }
     if (charts !== undefined) {
         page.Highcharts = { charts }

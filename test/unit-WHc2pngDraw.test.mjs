@@ -17,6 +17,7 @@ import { makeTrace } from './tools/trace.mjs'
 
 
 let CHART = '{ title: { text: \'zqx\' }, plotOptions: { series: { animation: false } }, series: [{ data: [1, 3, 2, 4] }] }' //自行繪圖者須自行關閉動畫, 否則截到動畫之中途
+let OWN = '<p style="font-size:60px">zqx</p>' //字串opt自行填入圖表容器之內容
 let whOptBase = { mode: 'alive', retry: 1, timeout: 60000, funLog: () => {} }
 
 
@@ -61,6 +62,8 @@ describe(`unit-WHc2pngDraw`, function() {
             ['JSON text', '{"title":{"text":"zqx"}}'],
             ['opt is null', 'let opt = null'],
             ['opt is a text', 'let opt = \'zqx\''],
+            ['an empty open shadow root', 'let opt = null; document.getElementById(\'hc\').attachShadow({ mode: \'open\' })'],
+            ['own content in a closed shadow root', `let opt = null; document.getElementById('hc').attachShadow({ mode: 'closed' }).innerHTML = '${OWN}'`], //自頁面外取不到其內容
             ['unknown chart type, text', 'let opt = { chart: { type: \'zqx\' }, series: [{ data: [1, 2] }] }'],
             ['unknown chart type, object', { chart: { type: 'zqx' }, series: [{ data: [1, 2] }] }],
         ]) {
@@ -82,7 +85,8 @@ describe(`unit-WHc2pngDraw`, function() {
             ['returned and declared', `let opt = (function () { return ${CHART} })()`],
             ['drawn by the code', `let opt = null; Highcharts.chart('hc', ${CHART})`],
             ['drawn a little later', `let opt = null; setTimeout(function () { Highcharts.chart('hc', ${CHART}) }, 100)`],
-            ['own content', 'let opt = null; document.getElementById(\'hc\').innerHTML = \'<p style="font-size:60px">zqx</p>\''],
+            ['own content', `let opt = null; document.getElementById('hc').innerHTML = '${OWN}'`],
+            ['own content in an open shadow root', `let opt = null; document.getElementById('hc').attachShadow({ mode: 'open' }).innerHTML = '${OWN}'`],
             ['a formatter that throws', 'let opt = { xAxis: { labels: { formatter: function () { throw new Error(\'zqx\') } } }, series: [{ data: [1, 2] }] }'],
             ['a load event that throws', 'let opt = { chart: { events: { load: function () { throw new Error(\'zqx\') } } }, series: [{ data: [1, 2] }] }'],
         ]) {
@@ -227,14 +231,59 @@ describe(`unit-WHc2pngDraw`, function() {
         assert.deepEqual(together, alone)
     })
 
-    //R11: 頁面錯誤亦視為失敗(whOpt.rejectOnPageError)者, 原樣交出w-html2png之訊息, 其含頁面之錯誤
-    it(`should reject the page error when rejectOnPageError is true `, async function() {
+    //R11: 頁面錯誤亦視為失敗(whOpt.rejectOnPageError)者, 有無畫出圖表其訊息皆與直接交給w-html2png者相同: 只有頁面自己之錯誤; 交給funRetry者亦同
+    it(`should reject the same page error as w-html2png when rejectOnPageError is true `, async function() {
         if (!isWindows()) {
             this.skip()
         }
-        let r = await draw('throw new Error(\'zqx-page\')', { rejectOnPageError: true })
-        assert.equal(typeof r.err, 'string')
-        assert.ok(r.err.includes('zqx-page'), r.err)
+        let twice = 'setTimeout(function () { throw new Error(\'zqx-later\') }, 0); '
+        for (let [label, code, expect] of [
+            ['one error', 'throw new Error(\'zqx-page\')', 'page error: zqx-page in fun(page)\n'],
+            ['two errors', `${twice}throw new Error('zqx-page')`, 'page error: zqx-page | zqx-later in fun(page)\n'],
+            ['a rejected promise', 'let opt = null; Promise.reject(new Error(\'zqx-page\'))', 'page error: zqx-page in fun(page)\n'],
+            ['a chart and an error', `${twice}let opt = ${CHART}`, 'page error: zqx-later in fun(page)\n'],
+        ]) {
+            let run = async (fn) => {
+                let asked = []
+                let funRetry = (...args) => {
+                    asked.push(args)
+                    return false
+                }
+                let err = await fn({ ...whOptBase, retry: 2, rejectOnPageError: true, funRetry }).then(() => 'drawn', (err) => err)
+                return [err, asked]
+            }
+            let direct = await run((o) => WHtml2png(300, 200, 1, '<div>zqx</div>', { ...o, execJsPost: [code] }))
+            assert.deepEqual(direct, [expect, [[expect, { attempt: 1, retry: 2 }]]], `${label}: premise, given to w-html2png`)
+            assert.deepEqual(await run((o) => WHc2png(300, 200, 1, code, o)), direct, label)
+        }
+    })
+
+    //R11: 沒有畫出圖表而頁面沒有錯誤者, 有無給rejectOnPageError之結果與交給funRetry者皆相同
+    it(`should reject the fixed message without a page error when rejectOnPageError is true `, async function() {
+        if (!isWindows()) {
+            this.skip()
+        }
+        let rs = []
+        for (let rejectOnPageError of [true, false]) {
+            let asked = []
+            let funRetry = (...args) => {
+                asked.push(args)
+                return false
+            }
+            let err = await WHc2png(300, 200, 1, 'let opt = null', { ...whOptBase, retry: 2, rejectOnPageError, funRetry }).then(() => 'drawn', (err) => err)
+            rs.push([err.code, err.message, asked])
+        }
+        assert.deepEqual(rs[0], ['E_INVALID_OPT', 'invalid opt: must draw a chart', [['funPageWait failed (Error) in fun(page)\n', { attempt: 1, retry: 2 }]]])
+        assert.deepEqual(rs[1], rs[0])
+    })
+
+    //R11(對照, 修前修後皆同): 未給rejectOnPageError者, 沒有畫出圖表而頁面有錯誤仍為固定之Error
+    it(`should reject the fixed message for a page error when rejectOnPageError is not given `, async function() {
+        if (!isWindows()) {
+            this.skip()
+        }
+        let r = await draw('throw new Error(\'zqx-page\')')
+        assert.deepEqual([r.err && r.err.code, r.err && r.err.message], ['E_INVALID_OPT', 'invalid opt: must draw a chart'])
     })
 
 })

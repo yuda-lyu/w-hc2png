@@ -30,3 +30,7 @@
 | 2026-12-31 | 全域技能 | role-coder-for-test(`references/stand-ins.md`;承 2026-12-30 #18) | #24 #18 所述之真品行為限 w-html2png 1.0.137 以前;1.0.138 起改以解析後之值判定。仍成立之要點:包裝使用端之函數時,以「直接交給下層」為對照逐案比對(接收者、引數、所拋之錯誤、解析後之值),替身只用於判定之形狀。 | `test/unit-WHc2pngDraw.test.mjs` 之 `compareWait` |
 | 2026-12-31 | 自有套件(處置) | w-html2png | 主控裁定(承接 #22、#23):皆列入 w-html2png 下一輪——產生器函數視為無效並於 `debug` 時提示;README 寫明升版會移除套件夾內之瀏覽器快取與 `W_BIN_CACHE` 之用法 | — |
 | 2026-12-31 | 全域技能(處置) | role-coder-for-test | 主控裁定(承接 #18、#24):已補於 `stand-ins.md` 第 29 點(以直接交給下層為對照);原第 24 點仍成立(Playwright 本身之行為) | — |
+| 2027-01-01 | 自有套件 | w-html2png(失敗訊息) | #25 本套件於 `funPageWait` 內檢查有無圖表,檢查所拋之錯誤在 `rejectOnPageError: true` 時亦被收為頁面錯誤而進入對外訊息;本套件只能以訊息文字辨認並刪去.建議評估:提供「頁面完成後之檢查」專用選項(其失敗不計為頁面錯誤,並以獨立之錯誤碼回報),使用端即不必解析訊息 | `src/WHc2png.mjs` 之 `rePageErr`、`toPageErr`;頁面沒有錯誤而給了該選項者,對外訊息仍含本套件內部之文字 |
+| 2027-01-01 | 自有套件 | w-hc2png(本套件之測試工具) | #26 `test/tools/child.mjs` 之 `countChildChrome` 以 PowerShell 計數行程,指令內有 `name='chrome.exe'` 字樣.執行環境裝有「攔安裝版瀏覽器」之預載守門者,會把它當成啟動安裝版 Chrome 而拒絕,`unit-dist` 之共用常駐瀏覽器案因此必紅(並未啟動任何瀏覽器).建議:計數改用自有套件 w-process-status(取 `exe`、`ppid`),不經 PowerShell;或由守門放行只查詢之指令 | 只呼叫 `countChildChrome` 即得 `EINSTALLEDBROWSER` |
+| 2027-01-01 | 自有套件(處置) | w-html2png、本套件 | 承接 #25:採納,列入 w-html2png 之後續版本(頁面完成後之檢查為獨立選項,其失敗以獨立之錯誤碼回報);提供後本套件改用而移除 `readNoChart` 之訊息解析.給了 `rejectOnPageError` 而頁面沒有錯誤者,本輪已改為固定之 `E_INVALID_OPT` | 帳本 R11 |
+| 2027-01-01 | 自有套件(處置) | 測試工具 | 承接 #26:已修守門,只以映像名查詢行程之指令不再攔下;本套件之計數方式不變 | 主控以同一指令實跑確認 |

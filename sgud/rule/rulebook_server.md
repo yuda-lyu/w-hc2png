@@ -1,4 +1,4 @@
-# 規則帳本:轉圖服務之白名單、來源、驗證、名額、時限、停止與紀錄(R12–R15、R31–R35、R37)
+# 規則帳本:轉圖服務之白名單、來源、驗證、名額、時限、停止與紀錄(R12–R15、R31–R35、R37、R38)
 
 本檔為 `rulebook.md` 之分檔(2026-12-25 起,Gitea #1531),載 `WHc2pngServer` 之服務行為類規則;`opt` 各鍵與請求各欄之檢測見 `rulebook_input.md`;白名單、綁定位址、允許來源與 README 之安全前提(R12–R15)原在 `rulebook.md`,2026-12-31 搬入。判準用語同 `rulebook.md` §0(已套/未套/刻意不套)。
 
@@ -103,6 +103,22 @@
 - 理由:原只轉傳 `opt.whOpt` 所給者,給了 `opt.funLog` 之服務仍於主控台輸出出圖之警告,而 `opt.funLog` 收不到失敗之原因。
 - 站點:`src/WHc2pngServer.mjs`(`queueTimeoutMs` 之後、建立關卡之前,寫入 `whOptServer` 副本)。
 - 測試:`test/api-WHc2pngServerGate.test.mjs`(各種組合之輸出處、`opt.whOpt` 優先、無效者視為未給、`funLog` 失敗後服務照常、請求端所給者列入 `ignoredWhOpt`)。
+
+### R38 伺服器端 `whOpt` 之相對路徑,以建立服務當時之工作目錄為準(2027-01-01;dspec V25)
+
+- 規則:`opt.whOpt` 之 `fdHtml`、`fdErr`、`executablePath` 於 `WHc2pngServer(opt)` 當下轉為絕對路徑,寫入 `whOptServer` 副本;`fdHtml`、`fdErr` 未給者之預設(`./_convertTemp`,同 w-html2png)亦於當下轉換。使用端所給之物件不改寫。是否有效仍由 w-html2png 判定:非字串與空白者原樣轉傳,照舊於出圖時拒絕或視為未給。
+- why:服務於每次請求才把 `whOpt` 交給 w-html2png,由它於當下解析;建立後行程切換工作目錄者,html 暫存夾與錯誤圖即寫到他處,相對之執行檔路徑則找不到或找到他處之同名檔。
+- 站點全集(會收路徑之對外入口與鍵;本套件無命令列與設定檔):
+
+  | 入口 | 鍵 | 判準 |
+  |---|---|---|
+  | `WHc2pngServer` | `opt.whOpt.fdHtml`、`fdErr`、`executablePath` | 已套,`src/WHc2pngServer.mjs`(`whOptServer.mode` 之後、建立關卡之前) |
+  | `WHc2pngServer` 之請求端 | 同上三鍵 | 不適用:不在白名單(R12) |
+  | `WHc2png` | `whOpt.fdHtml`、`fdErr`、`executablePath` | 不套:原樣轉傳(R18);w-html2png 於其入口、任何等待之前即轉絕對(1.0.141 查證),而 `WHc2png` 於呼叫它之前沒有等待 |
+  | `WHc2png` 讀取內附之 Highcharts | — | 不適用:以模組解析取得,與工作目錄無關(R4) |
+
+- 盤點:Grep `fsGetAbsPath\(` 於 `src/`(1 筆);Grep `fdHtml|fdErr|executablePath` 於 `src/`,程式碼(非註解)只有上列一處。
+- 測試:`test/api-WHc2pngServerCwd.test.mjs`(子行程在甲夾建立服務後切換至放有同名項目之乙夾才送請求;暫存夾、錯誤檔與執行檔皆取自甲夾,乙夾逐位不變;含未給與絕對路徑)、`test/api-WHc2pngServerGate.test.mjs`(轉傳至 w-html2png 之值,8 種輸入含無效值)。
 
 ### 變異(2026-12-31,R37 之改動行,主控之變異工具 mutcheck)
 

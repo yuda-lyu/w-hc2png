@@ -59,6 +59,11 @@ let MSG_OPT_DRAW = 'invalid opt: must draw a chart'
 let MARK_NO_CHART = 'w-hc2png: no chart is drawn'
 
 
+//reWaitErr, SEP_PAGE_ERR, w-html2png之訊息中funPageWait失敗者(帳本R11): m[1]為首行, m[2]為以SEP_PAGE_ERR相接之各頁面錯誤(可含換行; 使用端未給rejectOnPageError者沒有), m[3]為其後各項(如關閉頁面失敗)
+let reWaitErr = /^(funPageWait failed[^\n]*)(?:\npage error: ([\s\S]*) in pageerror)?(\n[\s\S]*|)$/
+let SEP_PAGE_ERR = ' | '
+
+
 //getCodesHighcharts, 取得highcharts程式碼, 解析或讀取失敗時拋錯(訊息為MSG_HC; 不快取失敗結果, 下次呼叫重讀)
 let getCodesHighcharts = () => {
     if (codesHighcharts === null) {
@@ -127,6 +132,7 @@ let hasScripts = (rd) => {
 
 //genPageWait, 交給w-html2png之funPageWait(帳本R11): 頁面完成後檢查有無畫出圖表, 沒有者拋MARK_NO_CHART使該次嘗試失敗; 使用端自給funPageWait者(funUser), 於其回報完成後才檢查
 //  圖表容器仍在而其內是空的(或只有未畫任何東西即失敗之圖表, 如未知之圖表種類), 且全頁沒有任何繪製完成之圖表時, 才算沒有畫出: 字串opt自行繪圖、自行填入容器, 或圖表畫了一部分才失敗者, 照常出圖
+//  容器之open Shadow DOM視同容器之內容(其子節點與容器之子節點一併判定); mode為closed者自頁面外取不到, 仍算沒有畫出
 //  使用端之函數回報未完成(假值)者不檢查而原樣交回, 由w-html2png再次執行; 非同步者(回傳Promise)以解析後之值判定
 //  頁面內之程式碼以文字交付(Playwright取函數之toString送入頁面執行), 不受打包時之轉譯改寫; 使用端之函數為方法簡寫者補上function, 同Playwright之作法; 呼叫時不帶接收者, 使其this與直接交給w-html2png者相同
 let genPageWait = (funUser) => {
@@ -141,7 +147,8 @@ let genPageWait = (funUser) => {
             var isBlank = function (n) {
                 return charts.some(function (c) { return c.container === n }) && !Array.from(n.querySelectorAll('text,path,rect,image')).some(function (m) { return !m.closest('defs') })
             }
-            if (el && !charts.some(function (c) { return c.hasRendered }) && Array.from(el.childNodes).every(isBlank)) {
+            var nodes = el ? Array.from(el.childNodes).concat(el.shadowRoot ? Array.from(el.shadowRoot.childNodes) : []) : []
+            if (el && !charts.some(function (c) { return c.hasRendered }) && nodes.every(isBlank)) {
                 throw new Error(${JSON.stringify(MARK_NO_CHART)})
             }
             return r
@@ -485,16 +492,38 @@ async function WHc2png(width = 700, height = 400, scale = 3, opt = {}, whOpt = {
         diag(label, safe, () => details[0], 'warn')
     }
 
-    //isNoChart, 該次失敗(err為w-html2png之訊息)是否為沒有畫出圖表: 使用端給了rejectOnPageError而頁面有錯誤者, 其訊息已含頁面之錯誤, 不屬此
-    let isNoChart = (err) => {
-        return noChart && isestr(err) && err.startsWith('funPageWait failed') && !err.includes(' in pageerror')
+    //readNoChart, 該次失敗(err為w-html2png之訊息)於沒有畫出圖表時之{ head, msgs, tail }, 不是者為null: msgs為頁面自己之錯誤(使用端給了rejectOnPageError才有), 已去除本套件之檢查所生之MARK_NO_CHART
+    let readNoChart = (err) => {
+        let m = noChart && isestr(err) ? reWaitErr.exec(err) : null
+        if (m === null) {
+            return null
+        }
+        let msgs = m[2] === undefined ? [] : m[2].split(SEP_PAGE_ERR).filter((v) => v !== MARK_NO_CHART)
+        return { head: m[1], msgs, tail: m[3] }
     }
 
-    //funRetry, 使用端給了者由其判定; 未給者, 沒有畫出圖表時不再試(同一opt再試亦同, 帳本R11), 惟給了scriptsHead者照舊重試(外部程式可能只是一時載入失敗)
+    //isNoChart, 該次失敗是否為沒有畫出圖表: 頁面自己有錯誤而使用端要求視為失敗者(rejectOnPageError), 以頁面之錯誤為準, 不屬此
+    let isNoChart = (err) => {
+        return readNoChart(err)?.msgs.length === 0
+    }
+
+    //toPageErr, 沒有畫出圖表時對外之訊息(帳本R11), 不含本套件之檢查所生之文字: 頁面有錯誤者與直接交給w-html2png者相同(只留頁面自己之錯誤), 沒有者同未給rejectOnPageError時; 其餘失敗原樣
+    let toPageErr = (err) => {
+        let r = readNoChart(err)
+        if (r === null) {
+            return err
+        }
+        return `${r.msgs.length > 0 ? `page error: ${r.msgs.join(SEP_PAGE_ERR)} in fun(page)` : r.head}${r.tail}`
+    }
+
+    //funRetry, 使用端給了者由其判定(所收之err同reject者); 未給者, 沒有畫出圖表時不再試(同一opt再試亦同, 帳本R11), 惟給了scriptsHead者照舊重試(外部程式可能只是一時載入失敗)
     //  w-html2png於每次失敗後先交funLog才呼叫funRetry, 故呼叫時noChart已是該次之結果
-    whOpt.funRetry = rd('funRetry', null, isfun, 'a function', 'null')
-    if (whOpt.funRetry === null && !hasScripts(rd)) {
-        whOpt.funRetry = (err) => !isNoChart(err)
+    let funRetry = rd('funRetry', null, isfun, 'a function', 'null')
+    if (funRetry !== null) {
+        whOpt.funRetry = (err, ...args) => funRetry(toPageErr(err), ...args)
+    }
+    else {
+        whOpt.funRetry = hasScripts(rd) ? null : (err) => !isNoChart(err)
     }
 
     //WHtml2png
@@ -506,7 +535,7 @@ async function WHc2png(width = 700, height = 400, scale = 3, opt = {}, whOpt = {
         if (isNoChart(err)) {
             throw genErr('E_INVALID_OPT', MSG_OPT_DRAW)
         }
-        throw err
+        throw toPageErr(err)
     }
 }
 

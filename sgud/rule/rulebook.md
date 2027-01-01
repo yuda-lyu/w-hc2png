@@ -17,5 +17,5 @@
 | `sgud/rule/rulebook_draw.md` | 出圖:沒有畫出圖表之判定與重試、使用端之 `funPageWait`、`whOpt` 整包轉傳、同時出圖 | R11、R18、R36 |
 | `sgud/rule/rulebook_test.md` | 圖像斷言、非 Windows 不得恆過、測試執行方式、測試取得內附執行檔(集中取得、時限、只下載一次);測試檔對照(§2)、站點與判準(§2.1) | R6、R10、R16、R19、§2、§2.1 |
 | `sgud/rule/rulebook_input.md` | 輸入參數之檢測:WHc2png 尺寸之預設與上下限(含上限實測表)、`execJs*` 取值、highcharts 讀取失敗訊息、Server 之 `opt`/`port`/`cors`/`whOpt`、請求尺寸、錯誤回應與 log、`whOpt` 本身、`opt`、啟動失敗訊息、請求目標不含路徑;同類站點全集;變異之摘要與處置 | R20–R30、〈變異〉 |
-| `sgud/rule/rulebook_server.md` | 轉圖服務:請求端白名單、綁定位址、允許之來源、README 之安全前提;請求一律經關卡、出圖名額、時限、停止服務、安全相關之鍵之取值、出圖過程之紀錄 | R12–R15、R31–R35、R37 |
+| `sgud/rule/rulebook_server.md` | 轉圖服務:請求端白名單、綁定位址、允許之來源、README 之安全前提;請求一律經關卡、出圖名額、時限、停止服務、安全相關之鍵之取值、出圖過程之紀錄、伺服器端路徑之定案 | R12–R15、R31–R35、R37、R38 |
 | `sgud/rule/rulebook_known.md` | 已知限制(§3)、破壞性變更紀錄(§4) | §3、§4 |

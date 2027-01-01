@@ -1,4 +1,5 @@
 import zlib from 'zlib'
+import path from 'path'
 import util from 'util'
 import assert from 'assert/strict'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
@@ -756,12 +757,37 @@ describe(`api-WHc2pngServerGate`, function() {
                 assert.deepEqual([r.status, r.text], [200, TEXT_OK], label)
                 let [width, height, scale, , o] = last()
                 assert.deepEqual([width, height, scale], [60, 50, 2], label)
-                assert.deepEqual([o.mode, o.scriptsHead, o.stylesHead, o.fdErr], [mode, ['req'], ['base'], 'zqx-err'], label)
+                assert.deepEqual([o.mode, o.scriptsHead, o.stylesHead, o.fdErr], [mode, ['req'], ['base'], path.resolve('zqx-err')], label)
                 assert.equal(pageOpt(o).json, '{"zqx":1}', label)
             }
             assert.equal((await ask(PORT_FAIL, { body: BODY, headers: bearer(TOKEN) })).status, 200)
             assert.deepEqual(last().slice(0, 3), [700, 400, 3], 'the defaults of WHc2png')
         })
+    })
+
+    //R38: whOpt之fdHtml、fdErr、executablePath為相對路徑者於建立當下轉為絕對, 未給之兩個資料夾亦然; 絕對路徑與無效之值原樣交給出圖; 使用端之物件不變
+    //  建立後切換工作目錄之實際落點見api-WHc2pngServerCwd.test.mjs
+    it(`should give absolute paths of the server-side whOpt to the drawing `, async function() {
+        let def = path.resolve('_convertTemp')
+        let abs = `${path.resolve('test').replaceAll('\\', '/')}/x/../y`
+        for (let [label, whOpt, expect] of [
+            ['whOpt not given', undefined, [def, def, undefined]],
+            ['not given', {}, [def, def, undefined]],
+            ['null', { fdHtml: null, fdErr: null, executablePath: null }, [def, def, null]],
+            ['relative', { fdHtml: './zqx-a', fdErr: 'zqx-b/../zqx-c', executablePath: 'zqx.exe' }, ['zqx-a', 'zqx-c', 'zqx.exe'].map((v) => path.resolve(v))],
+            ['absolute', { fdHtml: abs, fdErr: abs, executablePath: abs }, [abs, abs, abs]],
+            ['not a text', { fdHtml: 5, fdErr: {}, executablePath: [] }, [5, {}, []]],
+            ['\'\'', { fdHtml: '', fdErr: '', executablePath: '' }, ['', '', '']],
+            ['blank', { fdHtml: ' ', fdErr: ' ', executablePath: ' ' }, [' ', ' ', ' ']],
+        ]) {
+            let given = structuredClone(whOpt)
+            await withServer({ port: PORT_FAIL, token: TOKEN, whOpt }, async () => {
+                assert.equal((await ask(PORT_FAIL, { body: BODY, headers: bearer(TOKEN) })).status, 200, label)
+            })
+            let o = copy.stub.jobs().at(-1).args[4]
+            assert.deepEqual([o.fdHtml, o.fdErr, o.executablePath], expect, label)
+            assert.deepEqual(whOpt, given, `${label}: the given object is not modified`)
+        }
     })
 
     //R12: 請求之mode恰為'single'或'alive'才採用, 其餘視為未給而用伺服器端之設定; 伺服器端未給或無效者為'alive'
@@ -980,13 +1006,19 @@ describe(`api-WHc2pngServerGate`, function() {
 
     //R12、R11、R37: funRetry、funLog、logDetail只能由伺服器端提供; 請求端所給者忽略並列出, 伺服器端者照常生效
     it(`should take funRetry and the settings of logs only from the server side `, async function() {
-        let funRetry = () => true
+        let calls = []
+        let funRetry = (...args) => {
+            calls.push(args)
+            return 'zqx-ret'
+        }
         await withServer({ port: PORT_FAIL, token: TOKEN, whOpt: { funRetry } }, async () => {
             let c = await withConsole(() => ask(PORT_FAIL, { body: { ...BODY, whOpt: { funRetry: 'x', funLog: 'x', logDetail: true } }, headers: bearer(TOKEN) }))
             assert.equal(c.r.status, 200)
             assert.deepEqual(JSON.parse(c.r.text).ignoredWhOpt, ['funRetry', 'funLog', 'logDetail'])
             let { whOpt } = copy.stub.jobs().at(-1)
-            assert.ok(whOpt.funRetry === funRetry, 'the function of the server side is used')
+            assert.deepEqual(calls, [], 'premise: the drawing did not fail')
+            assert.equal(whOpt.funRetry('zqx-err', { attempt: 1, retry: 2 }), 'zqx-ret', 'the function of the server side is used') //交給w-html2png者另經R11之訊息轉換, 故以呼叫驗證
+            assert.deepEqual(calls, [['zqx-err', { attempt: 1, retry: 2 }]])
             assert.equal(whOpt.logDetail, false)
         })
     })

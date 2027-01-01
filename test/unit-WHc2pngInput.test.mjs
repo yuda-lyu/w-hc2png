@@ -509,6 +509,12 @@ describe(`unit-WHc2pngInput`, function() {
             ['own content in the container', { nodes: [genNode()], charts: [] }, true],
             ['own content next to a failed chart', { nodes: [blank, genNode()], charts: [{ container: blank }] }, true],
             ['the container is removed', { nodes: null, charts: [] }, true],
+            ['an open shadow root with own content', { nodes: [], shadow: [genNode()], charts: [] }, true],
+            ['an open shadow root with own content, no highcharts', { nodes: [], shadow: [genNode()] }, true],
+            ['an empty open shadow root', { nodes: [], shadow: [], charts: [] }, false],
+            ['an empty open shadow root, own content in the container', { nodes: [genNode()], shadow: [], charts: [] }, true],
+            ['a chart that failed before drawing in an open shadow root', { nodes: [], shadow: [blank], charts: [{ container: blank }] }, false],
+            ['own content next to a failed chart in an open shadow root', { nodes: [], shadow: [blank, genNode()], charts: [{ container: blank }] }, true],
         ]) {
             let call = genPage(page)
             if (isDrawn) {
@@ -550,7 +556,7 @@ describe(`unit-WHc2pngInput`, function() {
                 return 'page.screenshot() failed (Error) in fun(page)'
             },
             silent: () => 'timeout[5ms] in funPageWait', //被放棄之嘗試沒有紀錄
-            page: (whOpt, i) => `${failWait(whOpt, genPage(), i)}, page error: zqx in pageerror`,
+            page: (whOpt, i) => `${failWait(whOpt, genPage(), i)}\npage error: zqx in pageerror\n`,
             noDetail: (whOpt, i) => {
                 whOpt.funLog('w-html2png: funPageWait failed', { step: 'funPageWait', attempt: i, errType: 'null' }, null)
                 return 'funPageWait failed (null) in fun(page)'
@@ -560,7 +566,7 @@ describe(`unit-WHc2pngInput`, function() {
             [['blank', 'timeout'], 'funPageWait failed (TimeoutError) in fun(page)'],
             [['blank', 'shot'], 'page.screenshot() failed (Error) in fun(page)'],
             [['blank', 'silent'], 'timeout[5ms] in funPageWait'],
-            [['page'], 'funPageWait failed (Error) in fun(page), page error: zqx in pageerror'],
+            [['page'], 'page error: zqx in fun(page)\n'],
             [['noDetail'], 'funPageWait failed (null) in fun(page)'],
             [['timeout', 'blank'], null],
         ]) {
@@ -685,6 +691,79 @@ describe(`unit-WHc2pngInput`, function() {
         fake.act = () => Promise.resolve('STUB')
         await run(60, 50, 1, optValid, { debug: true, funLog: (...args) => logs.push(args), funRetry: 'x' })
         assert.deepEqual(logs.map((args) => args[0]), ['[w-hc2png WHc2png] invalid opt.funRetry: must be a function, using default null'])
+    })
+
+    //R11: 沒有畫出圖表而頁面有錯誤者(whOpt.rejectOnPageError), 對外之訊息與直接交給w-html2png者相同, 只有頁面自己之錯誤; 失敗另有原因者逐字不變
+    //  各案之輸入為w-html2png 1.0.141之訊息格式(真瀏覽器之對應案見unit-WHc2pngDraw.test.mjs); 交給funRetry者與reject者相同, 重試與否不變
+    it(`should give only the errors of the page when no chart is drawn and the page has errors `, async function() {
+        let head = 'funPageWait failed (Error) in fun(page)\npage error: '
+        let mark = 'w-hc2png: no chart is drawn'
+        let close = '\npage.close() failed (Error) in page.close()\n'
+        for (let [label, msg, expect] of [
+            ['one error', `${head}zqx | ${mark} in pageerror\n`, 'page error: zqx in fun(page)\n'],
+            ['errors before and after', `${head}zqx1 | ${mark} | zqx2 in pageerror\n`, 'page error: zqx1 | zqx2 in fun(page)\n'],
+            ['an error after', `${head}${mark} | zqx in pageerror\n`, 'page error: zqx in fun(page)\n'],
+            ['an error with the separator', `${head}a | b | ${mark} in pageerror\n`, 'page error: a | b in fun(page)\n'],
+            ['an error of several lines', `${head}a in pageerror\nb | ${mark} in pageerror\n`, 'page error: a in pageerror\nb in fun(page)\n'],
+            ['an error that has the mark in its text', `${head}see ${mark} | ${mark} in pageerror\n`, `page error: see ${mark} in fun(page)\n`],
+            ['an error without text', `${head} | ${mark} in pageerror\n`, 'page error:  in fun(page)\n'],
+            ['closing the page fails as well', `${head}zqx | ${mark} in pageerror${close}`, `page error: zqx in fun(page)${close}`],
+            ['a failed screenshot', 'page.screenshot() failed (Error) in fun(page)\npage error: zqx in pageerror\n', null],
+            ['timeout', 'timeout[5ms] in funPageWait', null],
+        ]) {
+            let asked = []
+            let n = {}
+            let noChart = (whOpt, i) => {
+                failWait(whOpt, genPage(), i)
+                return msg
+            }
+            fake.act = (o) => drawRetry(o, [noChart, noChart], [], n)
+            let funRetry = (...args) => {
+                asked.push(args)
+                return true
+            }
+            let r = await run(60, 50, 1, optValid, { funLog: () => {}, rejectOnPageError: true, funRetry })
+            assert.equal(r.err, expect ?? msg, label)
+            assert.deepEqual([asked, n.count], [[[expect ?? msg, { attempt: 1, retry: 2 }]], 2], label)
+            r = await run(60, 50, 1, optValid, { funLog: () => {}, rejectOnPageError: true })
+            assert.deepEqual([r.err, n.count], [expect ?? msg, 2], `${label}, no funRetry: tried again`)
+        }
+        //使用端自己之funPageWait拋錯者不是沒有畫出圖表, 訊息不變
+        let msg = `${head}zqx | wait-probe in pageerror\n`
+        fake.act = (o) => {
+            o.funLog('w-html2png: funPageWait failed', { step: 'funPageWait', attempt: 1, errType: 'Error' }, new Error('wait-probe'))
+            return Promise.reject(msg)
+        }
+        assert.equal((await run(60, 50, 1, optValid, { funLog: () => {}, rejectOnPageError: true })).err, msg)
+    })
+
+    //R11: 沒有畫出圖表而頁面沒有錯誤者, 給了rejectOnPageError與未給者相同: 不再試, reject固定之Error; 交給funRetry者不含本套件內部之文字
+    it(`should treat no chart without a page error the same with rejectOnPageError `, async function() {
+        let first = 'funPageWait failed (Error) in fun(page)'
+        let close = 'page.close() failed (Error) in page.close()\n'
+        for (let [label, msg, expect] of [
+            ['rejectOnPageError is given', `${first}\npage error: w-hc2png: no chart is drawn in pageerror\n`, `${first}\n`],
+            ['closing the page fails as well', `${first}\npage error: w-hc2png: no chart is drawn in pageerror\n${close}`, `${first}\n${close}`],
+            ['rejectOnPageError is not given', `${first}\n`, `${first}\n`],
+        ]) {
+            let asked = []
+            let n = {}
+            let noChart = (whOpt, i) => {
+                failWait(whOpt, genPage(), i)
+                return msg
+            }
+            fake.act = (o) => drawRetry(o, [noChart, noChart], [], n)
+            let r = await run(60, 50, 1, optValid, { funLog: () => {}, rejectOnPageError: true })
+            assertErr(r.err, 'E_INVALID_OPT', MSG_OPT_DRAW, label)
+            assert.equal(n.count, 1, `${label}: not tried again`)
+            let funRetry = (...args) => {
+                asked.push(args)
+                return true
+            }
+            r = await run(60, 50, 1, optValid, { funLog: () => {}, rejectOnPageError: true, funRetry })
+            assertErr(r.err, 'E_INVALID_OPT', MSG_OPT_DRAW, `${label}, funRetry`)
+            assert.deepEqual([asked, n.count], [[[expect, { attempt: 1, retry: 2 }]], 2], `${label}, funRetry`)
+        }
     })
 
     //R11: 啟動瀏覽器失敗之原錯誤照常交給funLog, 不當成沒有畫出圖表, 照舊重試
